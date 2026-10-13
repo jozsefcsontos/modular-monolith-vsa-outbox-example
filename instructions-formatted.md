@@ -67,14 +67,16 @@ interceptors (`LoggingInterceptor.cs`, `ValidationInterceptor.cs`).
 
 ### Event flow
 ```
-Invoicing     ──InvoiceIssued (integration)──────►  TimeTracking (lock billed entries)
+Invoicing     ──LockEntriesAsync (command)───────►  TimeTracking (lock billed entries, or refuse)
 Invoicing     ──InvoiceVoided (integration)──────►  TimeTracking (unlock entries)
 Payments      ──PaymentReceived (integration)────►  Invoicing    (apply payment, update status)
 Invoicing     ──InvoicePaid (domain)─────────────►  Invoicing    (e.g. log / notify)
 ```
 Synchronous cross-module calls go through public APIs, for example Invoicing reads
 billable time from `ITimeTrackingModuleApi` and client terms and on-hold status from
-`IClientsModuleApi`. A "client put on hold" event was dropped: Invoicing checks the hold
+`IClientsModuleApi`. Public APIs may also expose commands, for when the caller needs the
+answer: Invoicing locks the drafted time with `LockEntriesAsync` before issuing, so a
+refusal (time billed elsewhere, no longer billable or deleted) stops the issue. A "client put on hold" event was dropped: Invoicing checks the hold
 status at issue time, so no module needs to react to the change itself.
 
 **Status:** `dotnet10/` and `dotnet11/` are both implemented and smoke-tested end to end
@@ -83,7 +85,7 @@ status at issue time, so no module needs to react to the change itself.
 ### Union showcase (`dotnet11`)
 ```csharp
 union IssueInvoiceResult(InvoiceResponse, InvoiceNotFound, ClientNotFound,
-                         InvoiceNotDraft, ClientOnHold, NothingToBill, TimeAlreadyBilled);
+                         InvoiceNotDraft, ClientOnHold, NothingToBill, TimeCannotBeBilled);
 ```
 The aggregate's own `IssueRejection(InvoiceNotDraft, ClientOnHold, NothingToBill)` is a subset;
 the handler adds the failures that come from other modules.

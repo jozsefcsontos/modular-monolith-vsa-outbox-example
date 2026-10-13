@@ -26,9 +26,6 @@ internal static class InvoiceErrors
     public static Result TimeEntryAlreadyOnInvoice(Guid timeEntryId) =>
         Result.Conflict($"Invoicing.TimeEntryAlreadyOnInvoice: time entry '{timeEntryId}' is already on this invoice.");
 
-    public static Result TimeAlreadyBilled(IEnumerable<Guid> timeEntryIds) =>
-        Result.Conflict($"Invoicing.TimeAlreadyBilled: time entries already billed on another invoice: {string.Join(", ", timeEntryIds)}.");
-
     public static Result AlreadyVoid(Guid invoiceId) =>
         Result.Conflict($"Invoicing.AlreadyVoid: invoice '{invoiceId}' is already void.");
 

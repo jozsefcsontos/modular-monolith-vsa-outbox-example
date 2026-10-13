@@ -17,7 +17,7 @@ internal union IssueInvoiceResult(
     InvoiceNotDraft,
     ClientOnHold,
     NothingToBill,
-    TimeAlreadyBilled);
+    TimeCannotBeBilled);
 
 /// <remarks>
 /// The richest handler in the example, and still only orchestration:
@@ -49,25 +49,44 @@ internal sealed class IssueInvoiceHandler(
             return Rejected(cannotIssue);
         }
 
-        // A draft is a snapshot: the same time may have been billed by another invoice since.
+        // A draft is a snapshot: its time may have been billed elsewhere, changed or deleted since.
+        // Lock it first, with a command: TimeTracking may refuse, and a refusal must stop the issue.
         var timeEntryIds = invoice.Lines.Where(l => l.TimeEntryId is not null).Select(l => l.TimeEntryId!.Value).ToList();
-        var billedElsewhere = await timeTracking.GetBilledElsewhereAsync(timeEntryIds, invoice.Id, ct);
-        if (billedElsewhere.Count > 0)
+        if (await timeTracking.LockEntriesAsync(invoice.Id, timeEntryIds, ct) is TimeCannotBeBilled cannotBeBilled)
         {
-            return new TimeAlreadyBilled(billedElsewhere);
+            return cannotBeBilled;
         }
 
-        var today = timeProvider.Today();
-        var number = $"INV-{today.Year}-{await db.NextInvoiceNumberAsync(ct):D5}";
-
-        if (invoice.Issue(number, today, client.PaymentTermDays, client.IsOnHold) is { } rejected)
+        // The lock is committed in TimeTracking's own DbContext. If the invoice is not saved, undo it.
+        try
         {
-            return Rejected(rejected);
+            var today = timeProvider.Today();
+            var number = $"INV-{today.Year}-{await db.NextInvoiceNumberAsync(ct):D5}";
+
+            if (invoice.Issue(number, today, client.PaymentTermDays, client.IsOnHold) is { } rejected)
+            {
+                await timeTracking.ReleaseEntriesAsync(invoice.Id, CancellationToken.None);
+                return Rejected(rejected);
+            }
+
+            await db.SaveChangesAsync(ct);
+        }
+        catch when (!IsSaved(invoice))
+        {
+            // CancellationToken.None: the undo must run even when the request was cancelled.
+            await timeTracking.ReleaseEntriesAsync(invoice.Id, CancellationToken.None);
+            throw;
         }
 
-        await db.SaveChangesAsync(ct);
         return invoice.ToResponse();
     }
+
+    /// <summary>
+    /// True once the issue is committed. Domain event handlers run after the commit, inside SaveChanges,
+    /// so an exception from SaveChanges does not by itself mean the invoice was not saved.
+    /// </summary>
+    private bool IsSaved(Invoice invoice) =>
+        invoice.Status == InvoiceStatus.Issued && db.Entry(invoice).State == EntityState.Unchanged;
 
     /// <summary>Widens the domain's union into the handler's. Unions don't convert into each other implicitly.</summary>
     private static IssueInvoiceResult Rejected(IssueRejection rejection) => rejection switch

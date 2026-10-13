@@ -1,8 +1,14 @@
+using Billable.Modules.TimeTracking.Features.LockBilledEntries;
+using Billable.Modules.TimeTracking.Features.ReleaseBilledEntries;
 using Billable.Modules.TimeTracking.Infrastructure;
 
 namespace Billable.Modules.TimeTracking.PublicApi;
 
-internal sealed class TimeTrackingModuleApi(TimeTrackingDbContext db) : ITimeTrackingModuleApi
+/// <remarks>Queries are answered here; commands delegate to their slice's handler.</remarks>
+internal sealed class TimeTrackingModuleApi(
+    TimeTrackingDbContext db,
+    LockBilledEntriesHandler lockBilledEntries,
+    ReleaseBilledEntriesHandler releaseBilledEntries) : ITimeTrackingModuleApi
 {
     public async Task<IReadOnlyList<UnbilledTimeEntry>> GetUnbilledTimeAsync(
         Guid clientId, DateOnly from, DateOnly to, CancellationToken cancellationToken = default) =>
@@ -14,11 +20,10 @@ internal sealed class TimeTrackingModuleApi(TimeTrackingDbContext db) : ITimeTra
             .Select(x => new UnbilledTimeEntry(x.Entry.Id, x.ProjectName, x.Entry.Date, x.Entry.Hours, x.Entry.Description))
             .ToListAsync(cancellationToken);
 
-    public async Task<IReadOnlyList<Guid>> GetBilledElsewhereAsync(
-        IReadOnlyCollection<Guid> timeEntryIds, Guid invoiceId, CancellationToken cancellationToken = default) =>
-        await db.TimeEntries
-            .AsNoTracking()
-            .Where(e => timeEntryIds.Contains(e.Id) && e.InvoiceId != null && e.InvoiceId != invoiceId)
-            .Select(e => e.Id)
-            .ToListAsync(cancellationToken);
+    public Task<Result> LockEntriesAsync(
+        Guid invoiceId, IReadOnlyCollection<Guid> timeEntryIds, CancellationToken cancellationToken = default) =>
+        lockBilledEntries.HandleAsync(invoiceId, timeEntryIds, cancellationToken);
+
+    public Task ReleaseEntriesAsync(Guid invoiceId, CancellationToken cancellationToken = default) =>
+        releaseBilledEntries.HandleAsync(invoiceId, cancellationToken);
 }

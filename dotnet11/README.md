@@ -55,7 +55,7 @@ Invoicing/
   Domain/                  Invoice aggregate (+ lines, credit notes, payment allocations), errors, domain events
   Features/
     CreateDraftInvoice/    Endpoint + request + validator, Handler
-    IssueInvoice/          Endpoint, Handler, domain→integration event handler
+    IssueInvoice/          Endpoint, Handler (locks the time in TimeTracking with a command first)
     ApplyPayment/          Integration event handler (no endpoint: triggered by Payments)
     ApplyLateFees/         Background job + handler (triggered by time)
     ListInvoices/          Read slice: SQL projection, no aggregate
@@ -83,12 +83,13 @@ Invoicing/
   - **Synchronous calls** through `IXModuleApi`, which may expose both kinds of method:
     - **Queries**, when the caller needs another module's data to decide (`GetBillingProfileAsync`).
     - **Commands**, when the caller needs to know whether another module accepted a change and must
-      act on a refusal (e.g. `ReserveStockAsync`, `TryLockEntriesAsync`). A command returns a union of
-      `Success` (or its response) and its expected failures instead of throwing; the union's cases are
-      declared in the `PublicApi` project. Inside the owning module it works like a handler: load the
+      act on a refusal (`LockEntriesAsync`: Invoicing locks the drafted time before issuing).
+      A command returns a union of `Success` (or its response) and its expected failures instead of
+      throwing; the union's cases are declared in the `PublicApi` project (see *Results as unions*).
+      Inside the owning module it works like a handler: load the
       aggregate, call one domain method, save. The owner's invariants still apply.
   - **Integration events**, when the publisher only states what happened and doesn't need an answer
-    (`InvoiceIssued` → TimeTracking locks entries). The publisher doesn't know who reacts.
+    (`InvoiceVoided` → TimeTracking releases entries). The publisher doesn't know who reacts.
 
   Use an event by default. Choose a command only when the caller needs the outcome, and keep
   command calls one-way between two modules: if A calls B's commands, B learns about A through events.
@@ -129,7 +130,8 @@ Three shapes, one rule each:
 |---|---|---|
 | Aggregate **factory** | union of the entity and its failures | `union LogTimeOutcome(TimeEntry, ProjectArchived, InvalidHours)` |
 | Aggregate **state change** | `null` on success, otherwise a rejection (record or union) | `IssueRejection? Issue(...)`, `ProjectArchived? Archive()` |
-| **Handler** (the use case) | union of the response and *every* failure, named `XResult` | `union IssueInvoiceResult(InvoiceResponse, InvoiceNotFound, ClientNotFound, InvoiceNotDraft, ClientOnHold, NothingToBill, TimeAlreadyBilled)` |
+| **Handler** (the use case) | union of the response and *every* failure, named `XResult` | `union IssueInvoiceResult(InvoiceResponse, InvoiceNotFound, ClientNotFound, InvoiceNotDraft, ClientOnHold, NothingToBill, TimeCannotBeBilled)` |
+| **Module API command** | like a handler, but the union and its failure records are public, in the `PublicApi` project | `union LockEntriesResult(Success, TimeCannotBeBilled)` |
 
 ```csharp
 // Handler: pass the domain's narrower union on, case by case
@@ -174,14 +176,28 @@ return result switch
   Returning a nullable record (`InvalidHours?`) as a nullable union does give a nullable warning,
   which the build treats as an error.
 
-## Event flow
+## Cross-module flow
+
+Commands (the caller needs the answer):
 
 ```
-Invoice.Issue()   → InvoiceIssuedDomainEvent   → InvoiceIssuedIntegrationEvent   → TimeTracking locks entries
+IssueInvoiceHandler → ITimeTrackingModuleApi.LockEntriesAsync(invoiceId, entryIds)   all or none
+                        TimeCannotBeBilled → 409, nothing issued
+                        Success            → issue + save; if that fails → ReleaseEntriesAsync (undo)
+```
+
+Events (the publisher only states what happened):
+
+```
+Invoice.Issue()   → InvoiceIssuedDomainEvent   (nothing handles it yet: the time was locked by the command above)
 Invoice.Void()    → InvoiceVoidedDomainEvent   → InvoiceVoidedIntegrationEvent   → TimeTracking releases entries
 Payment.Record()  → PaymentRecordedDomainEvent → PaymentReceivedIntegrationEvent → Invoicing applies payment
 Invoice (paid)    → InvoicePaidDomainEvent     → handled inside Invoicing (receipt)
 ```
+
+`PaymentReceived` could be a command too: Invoicing can refuse a payment that exceeds a balance which
+changed after Payments checked it. It stays an event so the example shows both styles. Such a payment
+is recorded but not applied, and `PaymentReceivedHandler` logs it for follow-up.
 
 ### Known limits (deliberate, in-memory bus)
 
@@ -192,7 +208,7 @@ Invoice (paid)    → InvoicePaidDomainEvent     → handled inside Invoicing (r
   saves in its own. Call the command first and save your own change only if it succeeded, so a refusal
   leaves nothing half-done. If your own save then fails, the callee's change stays: undo it with a
   compensating command, or share one transaction across both `DbContext`s (possible here because all
-  modules use one database).
+  modules use one database). `IssueInvoiceHandler` shows the pattern: lock, issue, undo on failure.
 - SlimMessageBus's memory provider throws when publishing a type without a producer.
   `AddEventBus` therefore declares a producer for every event type, including those nobody consumes yet.
 - Invoice numbers come from a PostgreSQL sequence: unique, but gaps are possible.

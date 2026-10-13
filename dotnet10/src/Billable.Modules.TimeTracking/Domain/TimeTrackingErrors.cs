@@ -20,6 +20,9 @@ internal static class TimeTrackingErrors
     public static Result EntryNotBillable(Guid entryId) =>
         Result.Conflict($"TimeTracking.EntryNotBillable: time entry '{entryId}' is not billable.");
 
+    public static Result TimeCannotBeBilled(IEnumerable<Guid> entryIds) =>
+        Result.Conflict($"TimeTracking.TimeCannotBeBilled: time entries are on another invoice, not billable or deleted: {string.Join(", ", entryIds)}.");
+
     public static Result InvalidHours =>
         Result.Invalid(new ValidationError("Hours", "Hours must be between 0.25 and 24, in quarter-hour steps.", "TimeTracking.InvalidHours", ValidationSeverity.Error));
 }

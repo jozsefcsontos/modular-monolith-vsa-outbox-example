@@ -24,9 +24,6 @@ public sealed record NothingToBill(Guid InvoiceId)
 public sealed record TimeEntryAlreadyOnInvoice(Guid TimeEntryId)
     : Error("Invoicing.TimeEntryAlreadyOnInvoice", $"Time entry '{TimeEntryId}' is already on this invoice.");
 
-public sealed record TimeAlreadyBilled(IReadOnlyList<Guid> TimeEntryIds)
-    : Error("Invoicing.TimeAlreadyBilled", $"Time entries already billed on another invoice: {string.Join(", ", TimeEntryIds)}.");
-
 public sealed record InvoiceAlreadyVoid(Guid InvoiceId)
     : Error("Invoicing.AlreadyVoid", $"Invoice '{InvoiceId}' is already void.");
 

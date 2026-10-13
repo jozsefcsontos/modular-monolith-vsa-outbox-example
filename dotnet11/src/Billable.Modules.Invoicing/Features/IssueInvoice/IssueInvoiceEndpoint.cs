@@ -1,5 +1,6 @@
 using Billable.Modules.Invoicing.Domain;
 using Billable.Modules.Invoicing.Features.Shared;
+using Billable.Modules.TimeTracking.PublicApi;
 
 namespace Billable.Modules.Invoicing.Features.IssueInvoice;
 
@@ -16,7 +17,7 @@ internal sealed class IssueInvoiceEndpoint : IApiEndpoint
                     InvoiceNotDraft error => ApiProblems.Conflict(error),
                     ClientOnHold error => ApiProblems.Conflict(error),
                     NothingToBill error => ApiProblems.Conflict(error),
-                    TimeAlreadyBilled error => ApiProblems.Conflict(error),
+                    TimeCannotBeBilled error => ApiProblems.Conflict(error),
                 })
             .WithName("IssueInvoice")
             .WithTags(InvoiceRoutes.Tag)
