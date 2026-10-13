@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\Billable.Modules.TimeTracking.PublicApi\Billable.Modules.TimeTracking.PublicApi.csproj" />
+    <ProjectReference Include="..\Billable.Modules.Clients.PublicApi\Billable.Modules.Clients.PublicApi.csproj" />
+    <ProjectReference Include="..\Billable.Modules.Invoicing.PublicApi\Billable.Modules.Invoicing.PublicApi.csproj" />
+  </ItemGroup>
+</Project>

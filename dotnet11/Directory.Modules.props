@@ -1,0 +1,22 @@
+<Project>
+  <!-- Imported by Directory.Build.props for every Billable.Modules.* project. -->
+
+  <!-- Usings shared by every module project, so slices stay short. -->
+  <ItemGroup Condition="!$(MSBuildProjectName.EndsWith('.PublicApi'))">
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Using Include="Billable.Common.Domain" />
+    <Using Include="Billable.Common.Endpoints" />
+    <Using Include="Billable.Common.Events" />
+    <Using Include="FluentValidation" />
+    <Using Include="Microsoft.AspNetCore.Builder" />
+    <Using Include="Microsoft.AspNetCore.Http" />
+    <Using Include="Microsoft.AspNetCore.Routing" />
+    <Using Include="Microsoft.EntityFrameworkCore" />
+    <Using Include="Microsoft.Extensions.DependencyInjection" />
+    <Using Include="Microsoft.Extensions.Hosting" />
+    <Using Include="Microsoft.Extensions.Logging" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(MSBuildThisFileDirectory)src/Billable.Common/Billable.Common.csproj" />
+  </ItemGroup>
+</Project>

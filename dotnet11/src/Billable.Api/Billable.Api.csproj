@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <UserSecretsId>billable-api-dotnet11</UserSecretsId>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <PackageReference Include="Scalar.AspNetCore" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Billable.ServiceDefaults\Billable.ServiceDefaults.csproj" />
+    <ProjectReference Include="..\Billable.Common\Billable.Common.csproj" />
+    <ProjectReference Include="..\Billable.Modules.Clients\Billable.Modules.Clients.csproj" />
+    <ProjectReference Include="..\Billable.Modules.TimeTracking\Billable.Modules.TimeTracking.csproj" />
+    <ProjectReference Include="..\Billable.Modules.Invoicing\Billable.Modules.Invoicing.csproj" />
+    <ProjectReference Include="..\Billable.Modules.Payments\Billable.Modules.Payments.csproj" />
+  </ItemGroup>
+</Project>
