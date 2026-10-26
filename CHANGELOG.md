@@ -5,9 +5,24 @@ All notable changes to this example are documented here. The format follows
 [Semantic Versioning](https://semver.org/), applied to the template: a **major** version changes
 behaviour or contracts that a project built on the previous version relies on.
 
-Both variants share one version. An entry that applies to only one of them says so.
-
 ## Unreleased
+
+## 1.1.0 - 2026-10-26
+
+One codebase instead of two. A project started from `dotnet10/` in 1.0.0 is unaffected: its code is unchanged.
+
+### Changed
+
+- The .NET 10 codebase moved from `dotnet10/` to the repository root. It still uses Ardalis.Result.
+- The Ardalis.Result notes from `dotnet10/README.md` moved into the main README (*Results and errors*).
+- The API's user-secrets ID is now `billable-api` (was `billable-api-dotnet10`).
+
+### Removed
+
+- The `dotnet11/` variant (.NET 11 / C# 15, results as unions). Keeping two codebases in step for one
+  language feature cost more than it showed. Its approach (result shapes, compiler settings, pitfalls,
+  when to choose it) is documented in the main README, and the full implementation stays available at
+  tag `v1.0.0`.
 
 ## 1.0.0 - 2026-10-26
 

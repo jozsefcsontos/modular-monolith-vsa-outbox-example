@@ -4,17 +4,10 @@ A working example to start new .NET projects from. It is deliberately a real (sm
 domain rather than a synthetic template, so the patterns can be seen under realistic pressure:
 a rich aggregate, cross-module rules, background jobs and events.
 
-**VSA per module · DDD inside modules · domain + integration events over in-memory SlimMessageBus ·
-Minimal APIs · EF Core + PostgreSQL · .NET Aspire.**
+**.NET 10 (LTS) · VSA per module · DDD inside modules · domain + integration events over in-memory
+SlimMessageBus · Ardalis.Result · Minimal APIs · EF Core + PostgreSQL · .NET Aspire.**
 
-| Variant | Runtime | Expected failures as | Docs |
-|---|---|---|---|
-| [`dotnet10/`](dotnet10) | .NET 10 (LTS) | `Ardalis.Result` | [dotnet10/README.md](dotnet10/README.md) |
-| [`dotnet11/`](dotnet11) | .NET 11 / C# 15 | C# 15 **unions** of error records | [dotnet11/README.md](dotnet11/README.md) |
-
-Both variants have the same domain, modules, features, schema and migrations. Only the way results
-and errors are represented differs. This README covers everything they share; each variant's README
-covers running it, its result style and its package notes.
+C# 15 unions are a documented alternative to Ardalis.Result: see [Results and errors](#results-and-errors).
 
 Changes are listed in the [changelog](CHANGELOG.md). Versions follow [SemVer](https://semver.org/),
 applied to the template: a major version changes behaviour a project built on the previous one relies on.
@@ -26,6 +19,7 @@ applied to the template: a major version changes behaviour a project built on th
 - [Architecture](#architecture)
 - [Conventions](#conventions)
 - [Design decisions](#design-decisions)
+- [Results and errors](#results-and-errors) (Ardalis.Result, and C# 15 unions as the alternative)
 - [Mapping](#mapping)
 - [Cross-module flow](#cross-module-flow)
 - [Known limits](#known-limits)
@@ -35,10 +29,9 @@ applied to the template: a major version changes behaviour a project built on th
 
 ## Quick start
 
-Requires Docker and the SDK of the chosen variant.
+Requires the .NET 10 SDK and Docker.
 
 ```bash
-cd dotnet11   # or dotnet10
 dotnet run --project src/Billable.AppHost
 ```
 
@@ -172,9 +165,9 @@ timer. The trigger is the slice's "endpoint"; the handler behind it looks the sa
   called directly. No mediator, no pipeline.
 - **Validation** runs explicitly in the endpoint (`validator.ValidateRequestAsync`) before the handler.
 - **Logging**: `ILogger<T>` where it matters; request logging and tracing come from Aspire / OpenTelemetry.
-- **Errors**: expected failures are returned, not thrown, and defined per module in `Domain/XErrors.cs`.
-  The endpoint maps them to HTTP (how depends on the variant). Unexpected exceptions go to
-  `UnhandledExceptionHandler` (ProblemDetails).
+- **Errors**: expected failures are `Result`s, returned rather than thrown, and defined per module in
+  `Domain/XErrors.cs`. The endpoint maps them to HTTP with `ToMinimalApiResult()` (see
+  [Results and errors](#results-and-errors)). Unexpected exceptions go to `UnhandledExceptionHandler` (ProblemDetails).
 - **Invariants live in aggregates.** Handlers load, call one domain method, save.
 - **Domain events** are raised by aggregates (`Raise(...)`) and dispatched by
   `PublishDomainEventsInterceptor` after `SaveChanges`. A domain event handler may translate one
@@ -184,7 +177,7 @@ timer. The trigger is the slice's "endpoint"; the handler behind it looks the sa
     - **Queries**, when the caller needs another module's data to decide (`GetBillingProfileAsync`).
     - **Commands**, when the caller needs to know whether another module accepted a change and must
       act on a refusal (`LockEntriesAsync`: Invoicing locks the drafted time before issuing).
-      A command returns its expected failures instead of throwing. Inside the owning module it works
+      A command returns a `Result` for expected failures instead of throwing. Inside the owning module it works
       like a handler: load the aggregate, call one domain method, save. The owner's invariants still apply.
   - **Integration events**, when the publisher only states what happened and doesn't need an answer
     (`InvoiceVoided` → TimeTracking releases entries). The publisher doesn't know who reacts.
@@ -252,6 +245,113 @@ flowchart LR
 ```
 
 SlimMessageBus is used **only** for domain and integration events. Use cases are not dispatched through it.
+
+## Results and errors
+
+Expected failures (not found, a rule refused the change) are returned, never thrown. Exceptions are for bugs
+and infrastructure failures. The example uses **Ardalis.Result**. **C# 15 unions** are the alternative once a
+project targets .NET 11; they are documented below from a full implementation of this example (tag `v1.0.0`,
+folder `dotnet11/`) that was dropped because keeping two codebases in step only for a language feature cost
+more than it showed.
+
+### Ardalis.Result (used here)
+
+- Expected failures are factory methods in `Domain/XErrors.cs` that return a `Result` with a status
+  (`NotFound`, `Conflict`, `Invalid`) and a message prefixed with a code:
+
+  ```csharp
+  public static Result NotDraft(Guid invoiceId) =>
+      Result.Conflict($"Invoicing.NotDraft: invoice '{invoiceId}' is not a draft; issued invoices are immutable, use a credit note.");
+  ```
+
+- Aggregates and handlers return `Result` / `Result<T>`; a handler passes a failed domain result on
+  unchanged (`if (!result.IsSuccess) return result;`).
+- Endpoints map results to HTTP with `ToMinimalApiResult()`, so the status code comes from the result's
+  status. Validation uses the same path: `validator.ValidateRequestAsync(...)` returns a `Result`.
+- Module API commands return `Result` as well (`LockEntriesAsync` → `Result.Conflict` with the
+  `TimeTracking.TimeCannotBeBilled` code).
+
+### Alternative: C# 15 unions
+
+Every expected failure becomes its own record, and operations return a **union** of their possible outcomes.
+The signature then lists every way an operation can end, and the compiler checks that each one is handled.
+
+| Where | Shape | Example |
+|---|---|---|
+| Aggregate **factory** | union of the entity and its failures | `union LogTimeOutcome(TimeEntry, ProjectArchived, InvalidHours)` |
+| Aggregate **state change** | `null` on success, otherwise a rejection (record or union) | `IssueRejection? Issue(...)`, `ProjectArchived? Archive()` |
+| **Handler** (the use case) | union of the response and *every* failure, named `XResult` | `union IssueInvoiceResult(InvoiceResponse, InvoiceNotFound, ClientNotFound, InvoiceNotDraft, ClientOnHold, NothingToBill, TimeCannotBeBilled)` |
+| **Module API command** | like a handler, but the union and its failure records are public, in the `PublicApi` project | `union LockEntriesResult(Success, TimeCannotBeBilled)` |
+
+```csharp
+// Errors: one record per failure, deriving from Error(Code, Message)
+public sealed record InvoiceNotDraft(Guid InvoiceId)
+    : Error("Invoicing.NotDraft", $"Invoice '{InvoiceId}' is not a draft; issued invoices are immutable, use a credit note.");
+
+// Handler: pass the domain's narrower union on, case by case
+if (invoice.Void(reason) is { } rejected)
+{
+    return rejected switch
+    {
+        InvoiceAlreadyVoid alreadyVoid => alreadyVoid,
+        InvoiceHasSettlements settled => settled,
+    };
+}
+
+// Endpoint: one arm per case, no default; HTTP status is decided here, not in the domain
+return result switch
+{
+    InvoiceResponse invoice => TypedResults.Ok(invoice),
+    InvoiceNotFound error => ApiProblems.NotFound(error),
+    InvoiceAlreadyVoid error => ApiProblems.Conflict(error),
+    InvoiceHasSettlements error => ApiProblems.Conflict(error),
+};
+```
+
+Rules that made it work:
+
+- Errors derive from `Error(Code, Message)` only so a small `ApiProblems` helper can build a ProblemDetails
+  (`detail` = message, `code` extension). Don't switch on `Error` as a catch-all; list the cases.
+- Commands with nothing to return use a `Success` case (→ `204 No Content`).
+- `Directory.Build.props` turns **CS8509** (non-exhaustive switch) and **nullable** warnings into errors.
+  Add a case to a union and every switch that doesn't handle it stops compiling.
+- An "impossible" domain failure is not added to the handler's union. It is thrown as a bug. The union
+  makes you decide which failures are expected.
+- The aggregate's `IssueRejection(InvoiceNotDraft, ClientOnHold, NothingToBill)` is a subset of
+  `IssueInvoiceResult`; the handler adds the failures that come from other modules.
+
+Pitfalls found while building it:
+
+- **Unions don't convert into each other.** `IssueRejection` is not assignable to `IssueInvoiceResult`
+  even though every case fits. Hence the explicit pass-on switches above.
+- **Only switch *expressions* are checked for exhaustiveness.** A `switch` statement over a union is not, and
+  the compiler then also complains that not all code paths return. Use expressions, with `await` inside an
+  arm when needed (`Payment payment => await SaveAsync(payment, ct)`).
+- **`null` can end up *inside* a union.** For `IssueRejection? X()`, `return null;` is "no rejection", but
+  `return a ? new InvoiceNotDraft(Id) : b ? new NothingToBill(Id) : null;` is not. The inner conditional is
+  typed `NothingToBill`, so its null becomes a union holding null, *with no warning*. `is { } rejected` then
+  matches and the switch throws at runtime. Write such checks as `if`/`return`. Returning a nullable record
+  (`InvalidHours?`) as a nullable union does give a nullable warning, which the build treats as an error.
+
+### Choosing between them
+
+| | Ardalis.Result | C# 15 unions |
+|---|---|---|
+| Runtime | .NET 10 (LTS) or later | .NET 11 or later |
+| Failures visible in the signature | No (`Result<T>` can fail in any way) | Yes, every case is listed |
+| Compiler checks every failure is handled | No | Yes (with CS8509 as error) |
+| HTTP mapping | Generic (`ToMinimalApiResult()` from the status) | Explicit, one switch arm per case |
+| Code volume | Less | More: pass-on switches between domain, handler and endpoint |
+| Dependency | NuGet package | Language only |
+
+Prefer unions when the failure cases drive behaviour (callers branch on them, as Invoicing does on
+`TimeCannotBeBilled`) and the project can target .NET 11. Stay with Ardalis.Result for LTS projects, or when
+most failures are simply passed through to HTTP. The choice affects every aggregate, handler and endpoint,
+so make it at the start of a project.
+
+**On .NET 11** (as of `v1.0.0`): EF Core stayed on 10.x, which runs on .NET 11, because the Npgsql provider and
+EFCore.NamingConventions had no stable 11.x release yet. Visual Studio needs a version that supports SDK 11.0.100
+(verified with 18.11.4); older ones such as 18.8.2 fail with "Unable to create the Hot Reload browser tools key pair".
 
 ## Mapping
 
@@ -367,7 +467,7 @@ Deliberate for now; each is a trade-off of the in-memory bus.
 
 ## Migrations
 
-Each module has its own migrations and history table. Run from the variant's folder:
+Each module has its own migrations and history table. Run from the repository root:
 
 ```bash
 dotnet tool restore
@@ -379,13 +479,15 @@ dotnet ef migrations add <Name> --project src/Billable.Modules.Invoicing \
 
 ## Starting a new project from this example
 
-1. Copy the variant folder you want (`dotnet10/` or `dotnet11/`).
+1. Copy the repository (without `.git`), or start a new repository from a tag.
 2. Rename the `Billable` prefix (solution, projects, namespaces) and the Aspire database resource
    (`DatabaseExtensions.ConnectionName`).
 3. Replace the four modules with your own, keeping the module shape: `Domain/`, `Features/`,
    `Infrastructure/`, `PublicApi/`, plus a `.PublicApi` project.
 4. Delete the example migrations and create an `Initial` migration per module.
-5. Take over the parts of this README that still apply (conventions, design decisions) into your
+5. Decide on [Ardalis.Result or unions](#results-and-errors) before writing the first module: switching
+   later touches every aggregate, handler and endpoint.
+6. Keep the parts of this README that still apply (conventions, design decisions) in your
    project's README, and note the template version you started from (see the [changelog](CHANGELOG.md)).
 
 ## Further reading
