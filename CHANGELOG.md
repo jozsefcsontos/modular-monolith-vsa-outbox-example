@@ -7,6 +7,38 @@ behaviour or contracts that a project built on the previous version relies on.
 
 ## Unreleased
 
+Toward 2.0.0: a transactional outbox. Breaking, because event delivery changes from synchronous to
+eventually consistent and the event handler contracts change.
+
+### Added
+
+- Transactional outbox per module: an `outbox_messages` table in each module's schema (migration `AddOutbox`),
+  one row per consumer, written in the same transaction as the change that caused it.
+- An outbox processor per module (background service): claims rows with `FOR UPDATE SKIP LOCKED`, retries with
+  exponential backoff, dead-letters after `MaxAttempts`, deletes handled rows after `Retention`, and is woken
+  in-process right after a save. Settings in the `Outbox` configuration section.
+- `IAfterCommitDomainEventHandler<T>` for side effects of a domain event after the commit (`InvoicePaidHandler`).
+- Outbox health check per module (`outbox-<schema>`, Degraded on dead-lettered or stuck rows), traces that
+  continue from the publishing request into the consumer, and `billable.outbox.*` counters.
+- README: *Domain and integration events* and *Delivery guarantees* sections, updated diagrams.
+
+### Changed
+
+- **Domain events are dispatched inside `SaveChanges`, before the commit** (`DispatchDomainEventsInterceptor`,
+  was `PublishDomainEventsInterceptor` after the commit). A failing domain event handler now rolls the change back.
+- **Integration events are delivered through the outbox after the commit**, at least once, instead of synchronously
+  inside the publishing request. Another module sees the effect a moment later.
+- Event handler contracts: `HandleAsync(event, ct)` instead of SlimMessageBus's `OnHandle`;
+  `IIntegrationEventHandler<T>` is now an outbox consumer.
+- `IEventPublisher.Publish(...)` (synchronous; it writes to the outbox) replaces `PublishAsync(...)`, and throws
+  outside a domain event handler.
+- `IssueInvoiceHandler` no longer needs `IsSaved()`: an exception from `SaveChanges` again means nothing was saved.
+- Event handlers are registered by `AddModuleFeatures` with the rest of the module; `AddEventBus` is gone.
+
+### Removed
+
+- SlimMessageBus. Nothing is left for a bus to do in-process; a broker comes back when a module is extracted.
+
 ## 1.1.0 - 2026-10-26
 
 One codebase instead of two. A project started from `dotnet10/` in 1.0.0 is unaffected: its code is unchanged.

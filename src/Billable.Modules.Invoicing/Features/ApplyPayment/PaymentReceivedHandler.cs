@@ -3,11 +3,18 @@ using Billable.Modules.Payments.PublicApi;
 
 namespace Billable.Modules.Invoicing.Features.ApplyPayment;
 
-/// <summary>Integration event from Payments: apply the payment to the invoice's balance.</summary>
+/// <summary>
+/// Integration event from Payments: apply the payment to the invoice's balance. Delivered by the outbox at least once;
+/// <c>Invoice.ApplyPayment</c> ignores a payment it has already applied, so a repeat changes nothing.
+/// </summary>
+/// <remarks>
+/// Infrastructure failures (timeouts, a concurrent update of the invoice) are thrown, and the outbox retries.
+/// A missing invoice or a refused payment won't change by retrying, so they are logged, not thrown.
+/// </remarks>
 internal sealed class PaymentReceivedHandler(InvoicingDbContext db, ILogger<PaymentReceivedHandler> logger)
     : IIntegrationEventHandler<PaymentReceivedIntegrationEvent>
 {
-    public async Task OnHandle(PaymentReceivedIntegrationEvent message, CancellationToken cancellationToken)
+    public async Task HandleAsync(PaymentReceivedIntegrationEvent message, CancellationToken cancellationToken)
     {
         var invoice = await db.Invoices.SingleOrDefaultAsync(i => i.Id == message.InvoiceId, cancellationToken);
         if (invoice is null)
@@ -19,8 +26,7 @@ internal sealed class PaymentReceivedHandler(InvoicingDbContext db, ILogger<Paym
         var result = invoice.ApplyPayment(message.PaymentId, message.Amount, message.ReceivedOn);
         if (!result.IsSuccess)
         {
-            // Payments validated the balance before recording, so this is a race (e.g. a credit
-            // note in between). In-memory events have no retry/outbox: log for manual follow-up.
+            // Payments validated the balance before recording, so this is a race (e.g. a credit note in between).
             logger.LogError("Payment {PaymentId} could not be applied to invoice {InvoiceId}: {Errors}",
                 message.PaymentId, message.InvoiceId, string.Join("; ", result.Errors));
             return;

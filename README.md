@@ -4,8 +4,8 @@ A working example to start new .NET projects from. It is deliberately a real (sm
 domain rather than a synthetic template, so the patterns can be seen under realistic pressure:
 a rich aggregate, cross-module rules, background jobs and events.
 
-**.NET 10 (LTS) · VSA per module · DDD inside modules · domain + integration events over in-memory
-SlimMessageBus · Ardalis.Result · Minimal APIs · EF Core + PostgreSQL · .NET Aspire.**
+**.NET 10 (LTS) · VSA per module · DDD inside modules · domain events in the transaction, integration
+events through a transactional outbox · Ardalis.Result · Minimal APIs · EF Core + PostgreSQL · .NET Aspire.**
 
 C# 15 unions are a documented alternative to Ardalis.Result: see [Results and errors](#results-and-errors).
 
@@ -22,6 +22,7 @@ applied to the template: a major version changes behaviour a project built on th
 - [Results and errors](#results-and-errors) (Ardalis.Result, and C# 15 unions as the alternative)
 - [Mapping](#mapping)
 - [Cross-module flow](#cross-module-flow)
+- [Delivery guarantees](#delivery-guarantees)
 - [Known limits](#known-limits)
 - [Migrations](#migrations)
 - [Starting a new project from this example](#starting-a-new-project-from-this-example)
@@ -102,8 +103,8 @@ events. A module never touches another module's `DbContext` or tables.
 src/
   Billable.AppHost/            Aspire: postgres + api
   Billable.ServiceDefaults/    OpenTelemetry, health checks, resilience
-  Billable.Api/                Host: composes modules, event bus, exception handler
-  Billable.Common/             Tiny shared kernel (Entity, events, IHandler, IApiEndpoint, DB wiring)
+  Billable.Api/                Host: composes modules, exception handler
+  Billable.Common/             Tiny shared kernel (Entity, events, outbox, IHandler, IApiEndpoint, DB wiring)
   Billable.Modules.Clients/                Clients, rates, payment terms, on-hold
   Billable.Modules.Clients.PublicApi/
   Billable.Modules.TimeTracking/           Projects and time entries (locked once billed)
@@ -170,8 +171,9 @@ timer. The trigger is the slice's "endpoint"; the handler behind it looks the sa
   [Results and errors](#results-and-errors)). Unexpected exceptions go to `UnhandledExceptionHandler` (ProblemDetails).
 - **Invariants live in aggregates.** Handlers load, call one domain method, save.
 - **Domain events** are raised by aggregates (`Raise(...)`) and dispatched by
-  `PublishDomainEventsInterceptor` after `SaveChanges`. A domain event handler may translate one
-  into an **integration event** for other modules (`IEventPublisher`).
+  `DispatchDomainEventsInterceptor` inside `SaveChanges`, **before the commit**. A domain event handler may
+  translate one into an **integration event** for other modules (`IEventPublisher`), which goes to the
+  module's **outbox** in the same transaction (see [Domain and integration events](#domain-and-integration-events)).
 - **Modules talk in two ways**, and never touch another module's `DbContext` or tables:
   - **Synchronous calls** through `IXModuleApi`, which may expose both kinds of method:
     - **Queries**, when the caller needs another module's data to decide (`GetBillingProfileAsync`).
@@ -228,23 +230,49 @@ There is no mediator and no behaviour pipeline. Each concern is handled where it
 The cost is a few explicit lines per endpoint; the gain is that a slice can be read top to bottom
 without knowing what runs around it.
 
-### Domain events: raised by aggregates, dispatched on save
+### Domain and integration events
 
-Aggregates call `Raise(...)` inside domain methods. Handlers never publish domain events themselves.
-An EF Core `SaveChanges` interceptor collects the raised events and publishes them through the in-memory
-bus after the changes are saved. Domain event handlers live in the module that raised the event, in the
-relevant slice. When another module must react, a domain event handler publishes an **integration event**,
-defined in the publishing module's `PublicApi`; the consuming module handles it in one of its own slices.
+Aggregates call `Raise(...)` inside domain methods; handlers never publish domain events themselves.
+The line between the two kinds of event is the **transaction boundary**:
+
+| | Handled by | Runs | Interface |
+|---|---|---|---|
+| **Domain event** | The module that raised it, same `DbContext` | Inside `SaveChanges`, **before the commit** | `IDomainEventHandler<T>` |
+| **Integration event** | Other modules, each with its own `DbContext` | **After the commit**, through the publisher's outbox | `IIntegrationEventHandler<T>` |
+| Domain event, side effect | The module that raised it | **After the commit**, through the outbox | `IAfterCommitDomainEventHandler<T>` |
 
 ```mermaid
 flowchart LR
-    Agg["Aggregate<br/>Raise(DomainEvent)"] --> Save["SaveChanges<br/>(interceptor)"]
-    Save --> DEH["Domain event handler<br/>(same module)"]
-    DEH -- "IEventPublisher" --> IE["Integration event<br/>(publisher's PublicApi)"]
-    IE --> IEH["Integration event handler<br/>(other module's slice)"]
+    subgraph tx["One transaction (publishing module)"]
+        Agg["Aggregate<br/>Raise(DomainEvent)"] --> Save["SaveChanges<br/>(interceptor)"]
+        Save --> DEH["IDomainEventHandler<br/>(same module)"]
+        DEH -- "IEventPublisher" --> OB[("outbox_messages<br/>one row per consumer")]
+        Save -- "after-commit handlers" --> OB
+    end
+    OB --> Proc["Outbox processor<br/>(per module)"]
+    Proc --> IEH["IIntegrationEventHandler<br/>(other module)"]
+    Proc --> ACH["IAfterCommitDomainEventHandler<br/>(same module)"]
 ```
 
-SlimMessageBus is used **only** for domain and integration events. Use cases are not dispatched through it.
+Rules:
+
+- **A domain event handler changes only this module's data, or publishes.** It runs in the transaction, so if it
+  throws, nothing is saved. Anything outside the database (an e-mail, an HTTP call, another module's API) could
+  happen for a change that then rolls back: that belongs in an after-commit handler (`InvoicePaidHandler` sends
+  the receipt this way).
+- **Integration events are published only from domain event handlers.** `IEventPublisher` writes to the outbox of
+  the `DbContext` being saved; called anywhere else, it throws.
+- **Outbox consumers are idempotent.** They are delivered at least once (see [Delivery guarantees](#delivery-guarantees)).
+  They **throw** when a retry can help (a timeout, a concurrency conflict) and **return** when it can't (the
+  business rules refused).
+
+Each module has an `outbox_messages` table in its own schema, and one row per **consumer**: an event with two
+consumers is two rows, retried independently, so one failing consumer never replays the other. Writing a row per
+consumer works because every consumer is known in-process; this is also why no inbox is needed (see *Extracting
+a module* under [Delivery guarantees](#delivery-guarantees)). A background processor per module delivers the rows.
+
+There is no message bus. Domain events are a method call inside `SaveChanges`, and the outbox calls its consumers
+directly. A broker (RabbitMQ, Azure Service Bus) becomes useful only when a module runs in its own process.
 
 ## Results and errors
 
@@ -413,56 +441,91 @@ sequenceDiagram
 
 ### Events: recording a payment
 
-The publisher only states what happened. Today all of this runs synchronously inside the request,
-after Payments has committed:
+The publisher only states what happened. The payment and its integration event commit together; Invoicing
+applies the payment after the commit, so the invoice's balance follows a moment later:
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant C as Client app
     participant P as Payments<br/>RecordPaymentHandler
-    participant Bus as In-memory bus
+    participant O as payments.outbox_messages
+    participant W as Payments<br/>outbox processor
     participant I as Invoicing<br/>PaymentReceivedHandler
 
     C->>P: POST /payments
     P->>P: Payment.Record(...) raises PaymentRecorded
-    P->>P: SaveChanges (commit)
-    P->>Bus: PaymentRecordedDomainEvent
-    Bus->>Bus: domain handler publishes PaymentReceivedIntegrationEvent
-    Bus->>I: PaymentReceivedIntegrationEvent
-    I->>I: invoice.ApplyPayment(...) + SaveChanges
+    rect rgba(127, 127, 127, 0.1)
+        note over P,O: SaveChanges: one transaction
+        P->>P: domain handler publishes PaymentReceivedIntegrationEvent
+        P->>O: payment + one outbox row per consumer
+    end
     P-->>C: 201 payment
+    P--)W: wake up (same process)
+    W->>O: claim the row (FOR UPDATE SKIP LOCKED)
+    W->>I: PaymentReceivedIntegrationEvent
+    I->>I: invoice.ApplyPayment(...) + SaveChanges
+    W->>O: mark handled (or schedule a retry)
 ```
 
 All events:
 
 ```
 Invoice.Issue()   → InvoiceIssuedDomainEvent   (nothing handles it yet: the time was locked by the command above)
-Invoice.Void()    → InvoiceVoidedDomainEvent   → InvoiceVoidedIntegrationEvent   → TimeTracking releases entries
-Payment.Record()  → PaymentRecordedDomainEvent → PaymentReceivedIntegrationEvent → Invoicing applies payment
-Invoice (paid)    → InvoicePaidDomainEvent     → handled inside Invoicing (receipt)
+Invoice.Void()    → InvoiceVoidedDomainEvent   → InvoiceVoidedIntegrationEvent   → outbox → TimeTracking releases entries
+Payment.Record()  → PaymentRecordedDomainEvent → PaymentReceivedIntegrationEvent → outbox → Invoicing applies payment
+Invoice (paid)    → InvoicePaidDomainEvent     → outbox → Invoicing sends the receipt (after-commit handler)
 ```
 
 `PaymentReceived` could be a command too: Invoicing can refuse a payment that exceeds a balance which
 changed after Payments checked it. It stays an event so the example shows both styles. Such a payment
 is recorded but not applied, and `PaymentReceivedHandler` logs it for follow-up.
 
+## Delivery guarantees
+
+What the outbox guarantees:
+
+- **No lost events.** An integration event (or after-commit work) is saved in the same transaction as the change
+  that caused it. If the process stops after the commit, the processor delivers it after the restart.
+- **The caller's result is the truth.** A request returns once its own module has committed; another module's
+  failure no longer turns a saved change into a 500.
+- **Retries.** A consumer that throws is retried with exponential backoff (2 s, 4 s, … up to `MaxRetryDelay`).
+  After `MaxAttempts` the row is **dead-lettered**: kept with `failed_at` and the error, no longer retried.
+- **Several instances.** A row is claimed with `FOR UPDATE SKIP LOCKED`, so instances share the work without
+  handling the same row at the same time.
+
+What it does not guarantee, and what follows from that:
+
+- **At least once, not exactly once.** The consumer commits in its own module, the row is marked in the
+  publisher's: a crash in between delivers the message again. Consumers must be idempotent
+  (`Invoice.ApplyPayment` ignores a payment it already applied; releasing released time changes nothing).
+- **Eventual consistency.** Another module sees the effect a moment after the request returned (milliseconds when
+  the processor is woken in-process, at most `PollingInterval` otherwise). Don't read your own write across modules.
+- **No ordering between consumers or events.** Rows are retried independently. Handlers check state rather than
+  rely on arrival order.
+- **Retries don't fix business refusals.** A consumer that returns after a refusal (a payment the invoice can no
+  longer take) has handled the message; the refusal itself needs a flow of its own.
+
+Operations: the `Outbox` configuration section holds the settings (`OutboxOptions`). Each module's outbox has a
+health check (`outbox-<schema>`) that reports **Degraded** for dead-lettered rows or rows pending longer than
+`MaxPendingAge`. Traces continue from the publishing request into the consumer, and the
+`billable.outbox.processed` / `retried` / `dead_lettered` counters are exported with the other OpenTelemetry metrics.
+Handled rows are deleted after `Retention`; dead-lettered rows stay until someone looks at them.
+
+**Extracting a module** into its own process changes one thing here: the publisher no longer knows its consumers,
+so the processor publishes each event once to a broker, and each consumer deduplicates on arrival with an
+**inbox** (event id + consumer, stored in the consumer's schema in the same transaction as its change).
+
 ## Known limits
 
-Deliberate for now; each is a trade-off of the in-memory bus.
-
-- **No outbox.** Event handlers run synchronously in the caller's DI scope, after the publisher's data is
-  committed. If a handler fails, the caller gets a 500 although its own change is saved, and the event is
-  not retried. If the process stops between the commit and the dispatch, the event is lost.
-  Handlers are written to be idempotent, and to log rather than throw for expected races.
 - **Cross-module commands aren't atomic.** A command saves in the callee's `DbContext`, and the caller
   saves in its own. Call the command first and save your own change only if it succeeded, so a refusal
   leaves nothing half-done. If your own save then fails, the callee's change stays: undo it with a
   compensating command. `IssueInvoiceHandler` shows the pattern: lock, issue, undo on failure.
   (Sharing one transaction across both `DbContext`s would also work, because all modules use one
   database, but it ties the modules to that database for good.)
-- SlimMessageBus's memory provider throws when publishing a type without a producer.
-  `AddEventBus` therefore declares a producer for every event type, including those nobody consumes yet.
+- **Outbox rows refer to types by name.** Renaming or moving an event or consumer type orphans its pending rows
+  (they are dead-lettered with "no consumer"). Drain the outbox before such a rename.
 - Invoice numbers come from a PostgreSQL sequence: unique, but gaps are possible.
 
 ## Migrations

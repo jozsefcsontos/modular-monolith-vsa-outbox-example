@@ -12,7 +12,7 @@ internal sealed class ClientsDbContext(DbContextOptions<ClientsDbContext> option
     {
         modelBuilder.HasDefaultSchema(ClientsModule.Schema);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(ClientsDbContext).Assembly);
-        modelBuilder.IgnoreDomainEvents();
+        modelBuilder.IgnoreDomainEvents().AddOutbox();
     }
 }
 

@@ -14,7 +14,7 @@ internal sealed class TimeTrackingDbContext(DbContextOptions<TimeTrackingDbConte
     {
         modelBuilder.HasDefaultSchema(TimeTrackingModule.Schema);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(TimeTrackingDbContext).Assembly);
-        modelBuilder.IgnoreDomainEvents();
+        modelBuilder.IgnoreDomainEvents().AddOutbox();
     }
 }
 
