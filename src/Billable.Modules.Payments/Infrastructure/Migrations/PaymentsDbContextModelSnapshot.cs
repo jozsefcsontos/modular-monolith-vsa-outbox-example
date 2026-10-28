@@ -129,6 +129,16 @@ namespace Billable.Modules.Payments.Infrastructure.Migrations
                         .HasColumnType("character varying(100)")
                         .HasColumnName("reference");
 
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("status");
+
+                    b.Property<string>("UnappliedReason")
+                        .HasColumnType("text")
+                        .HasColumnName("unapplied_reason");
+
                     b.HasKey("Id")
                         .HasName("pk_payments");
 

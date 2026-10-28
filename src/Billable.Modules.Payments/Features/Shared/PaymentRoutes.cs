@@ -9,7 +9,9 @@ internal static class PaymentRoutes
     public const string Base = "/payments";
 }
 
-internal sealed record PaymentResponse(Guid Id, Guid InvoiceId, Guid ClientId, decimal Amount, string Currency, DateOnly ReceivedOn, string Reference);
+internal sealed record PaymentResponse(
+    Guid Id, Guid InvoiceId, Guid ClientId, decimal Amount, string Currency, DateOnly ReceivedOn, string Reference,
+    string Status, string? UnappliedReason);
 
 internal static class PaymentMappings
 {
@@ -18,7 +20,7 @@ internal static class PaymentMappings
     /// (<c>.Select(PaymentMappings.Projection)</c>); <c>ToResponse()</c> runs the same expression in memory.
     /// </summary>
     public static readonly Expression<Func<Payment, PaymentResponse>> Projection =
-        p => new PaymentResponse(p.Id, p.InvoiceId, p.ClientId, p.Amount, p.Currency, p.ReceivedOn, p.Reference);
+        p => new PaymentResponse(p.Id, p.InvoiceId, p.ClientId, p.Amount, p.Currency, p.ReceivedOn, p.Reference, p.Status.ToString(), p.UnappliedReason);
 
     private static readonly Func<Payment, PaymentResponse> Map = Projection.Compile();
 

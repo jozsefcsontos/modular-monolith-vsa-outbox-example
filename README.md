@@ -57,7 +57,8 @@ Business rules:
 - An invoice can be issued only if it has a billable amount and the client is not on hold.
 - Payment terms (for example net 30) set the due date when the invoice is issued.
 - **Overdue** invoices get a late fee once, applied by a background job.
-- A payment can't exceed the open balance of its invoice.
+- A payment can't exceed the open balance of its invoice. If the balance drops after Payments checked it (a credit
+  note in between), Invoicing refuses the payment and Payments marks it **Unapplied** for follow-up.
 
 Invoice lifecycle:
 
@@ -92,6 +93,7 @@ flowchart LR
 
     Invoicing -. "event: InvoiceVoided" .-> TimeTracking
     Payments -. "event: PaymentReceived" .-> Invoicing
+    Invoicing -. "event: PaymentNotApplied" .-> Payments
 ```
 
 Solid arrows are synchronous calls through the callee's `IXModuleApi`; dashed arrows are integration
@@ -475,11 +477,14 @@ Invoice.Issue()   → InvoiceIssuedDomainEvent   (nothing handles it yet: the ti
 Invoice.Void()    → InvoiceVoidedDomainEvent   → InvoiceVoidedIntegrationEvent   → outbox → TimeTracking releases entries
 Payment.Record()  → PaymentRecordedDomainEvent → PaymentReceivedIntegrationEvent → outbox → Invoicing applies payment
 Invoice (paid)    → InvoicePaidDomainEvent     → outbox → Invoicing sends the receipt (after-commit handler)
+Invoice (refused) → PaymentRefusedDomainEvent  → PaymentNotAppliedIntegrationEvent → outbox → Payments marks the payment Unapplied
 ```
 
 `PaymentReceived` could be a command too: Invoicing can refuse a payment that exceeds a balance which
-changed after Payments checked it. It stays an event so the example shows both styles. Such a payment
-is recorded but not applied, and `PaymentReceivedHandler` logs it for follow-up.
+changed after Payments checked it. It stays an event so the example shows both styles, and how an event
+consumer reports a refusal: **a rejection is an event too, never only a log line**. `PaymentReceivedHandler`
+doesn't throw (a retry would be refused the same way); it calls `invoice.RefusePayment(...)`, whose domain event
+becomes `PaymentNotApplied`, and Payments marks the payment `Unapplied` with the reason.
 
 ## Delivery guarantees
 
@@ -504,7 +509,8 @@ What it does not guarantee, and what follows from that:
 - **No ordering between consumers or events.** Rows are retried independently. Handlers check state rather than
   rely on arrival order.
 - **Retries don't fix business refusals.** A consumer that returns after a refusal (a payment the invoice can no
-  longer take) has handled the message; the refusal itself needs a flow of its own.
+  longer take) has handled the message; the refusal itself needs a flow of its own. Publish it back as an event
+  (`PaymentNotApplied`), so the publisher can show it and act on it.
 
 Operations: the `Outbox` configuration section holds the settings (`OutboxOptions`). Each module's outbox has a
 health check (`outbox-<schema>`) that reports **Degraded** for dead-lettered rows or rows pending longer than

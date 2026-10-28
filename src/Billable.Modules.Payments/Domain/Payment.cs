@@ -2,6 +2,15 @@ using Billable.Modules.Invoicing.PublicApi;
 
 namespace Billable.Modules.Payments.Domain;
 
+public enum PaymentStatus
+{
+    /// <summary>Recorded here; Invoicing applies it to the invoice after the commit.</summary>
+    Recorded,
+
+    /// <summary>Invoicing refused it (the invoice changed in between): received money that settles nothing.</summary>
+    Unapplied,
+}
+
 public sealed class Payment : Entity
 {
     private Payment()
@@ -19,6 +28,22 @@ public sealed class Payment : Entity
     public DateOnly ReceivedOn { get; private set; }
 
     public string Reference { get; private set; } = null!;
+
+    public PaymentStatus Status { get; private set; }
+
+    public string? UnappliedReason { get; private set; }
+
+    /// <summary>Idempotent: a payment that is already unapplied stays as it is.</summary>
+    public void MarkUnapplied(string reason)
+    {
+        if (Status == PaymentStatus.Unapplied)
+        {
+            return;
+        }
+
+        Status = PaymentStatus.Unapplied;
+        UnappliedReason = reason;
+    }
 
     /// <param name="invoice">Facts about the invoice, read from the Invoicing public API.</param>
     public static Result<Payment> Record(InvoicePaymentInfo invoice, decimal amount, string currency, DateOnly receivedOn, string reference)
@@ -47,6 +72,7 @@ public sealed class Payment : Entity
             Currency = invoice.Currency,
             ReceivedOn = receivedOn,
             Reference = reference,
+            Status = PaymentStatus.Recorded,
         };
 
         payment.Raise(new PaymentRecordedDomainEvent(payment.Id, payment.InvoiceId, amount, payment.Currency, receivedOn));

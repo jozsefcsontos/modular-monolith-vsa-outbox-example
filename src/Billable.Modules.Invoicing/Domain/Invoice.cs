@@ -192,6 +192,20 @@ public sealed class Invoice : Entity
         return Result.Success();
     }
 
+    /// <summary>
+    /// Records that a payment received for this invoice could not be applied (see <see cref="ApplyPayment"/>), so the
+    /// module that recorded it can follow up. The invoice itself does not change.
+    /// </summary>
+    public void RefusePayment(Guid paymentId, string reason)
+    {
+        if (_payments.Any(p => p.PaymentId == paymentId))
+        {
+            throw new InvalidOperationException($"Payment '{paymentId}' is already applied to invoice '{Id}'; it can't be refused.");
+        }
+
+        Raise(new PaymentRefusedDomainEvent(Id, paymentId, reason));
+    }
+
     public Result IssueCreditNote(decimal amount, string reason, DateOnly today)
     {
         if (!IsOpen)

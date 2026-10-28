@@ -9,3 +9,5 @@ public sealed record InvoiceIssuedDomainEvent(Guid InvoiceId, Guid ClientId, str
 public sealed record InvoiceVoidedDomainEvent(Guid InvoiceId, IReadOnlyList<Guid> TimeEntryIds) : DomainEvent;
 
 public sealed record InvoicePaidDomainEvent(Guid InvoiceId, Guid ClientId, string Number) : DomainEvent;
+
+public sealed record PaymentRefusedDomainEvent(Guid InvoiceId, Guid PaymentId, string Reason) : DomainEvent;

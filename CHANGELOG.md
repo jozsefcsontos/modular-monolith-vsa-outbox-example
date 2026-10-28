@@ -21,6 +21,9 @@ eventually consistent and the event handler contracts change.
 - Outbox health check per module (`outbox-<schema>`, Degraded on dead-lettered or stuck rows), traces that
   continue from the publishing request into the consumer, and `billable.outbox.*` counters.
 - README: *Domain and integration events* and *Delivery guarantees* sections, updated diagrams.
+- Refused payments are reported back: `Invoice.RefusePayment(...)` raises `PaymentRefusedDomainEvent`, published as
+  `PaymentNotAppliedIntegrationEvent`, and Payments marks the payment `Unapplied` with the reason. Payments get a
+  `Status` (`Recorded` / `Unapplied`) and `UnappliedReason`, also in the API response (migration `PaymentStatus`).
 
 ### Changed
 
