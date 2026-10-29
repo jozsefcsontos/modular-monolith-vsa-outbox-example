@@ -36,7 +36,7 @@ internal static class InvoiceErrors
         Result.Conflict($"Invoicing.AmountExceedsBalance: amount {amount} must be positive and at most the open balance {openBalance}.");
 
     public static Result NotOverdue(Guid invoiceId) =>
-        Result.Conflict($"Invoicing.NotOverdue: invoice '{invoiceId}' is not overdue.");
+        Result.Conflict($"Invoicing.NotOverdue: invoice '{invoiceId}' is not overdue beyond the grace period.");
 
     public static Result LateFeeAlreadyApplied(Guid invoiceId) =>
         Result.Conflict($"Invoicing.LateFeeAlreadyApplied: invoice '{invoiceId}' already has a late fee.");

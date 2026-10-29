@@ -30,6 +30,9 @@ eventually consistent and the event handler contracts change.
   `TimeTracking:Reservations`. Time entries get an `xmin` concurrency token and `reservedUntil` in the API response
   (migration `TimeEntryReservations`).
 - `appsettings.json` lists the `Outbox` and `TimeTracking:Reservations` settings with their defaults.
+- Late-fee grace period: `Invoicing:LateFees:GraceDays` (default 3). The fee applies only to invoices overdue by more
+  than that, so a payment still on its way through the outbox never triggers one. `Invoice.ApplyLateFee` takes
+  `graceDays`.
 
 ### Changed
 

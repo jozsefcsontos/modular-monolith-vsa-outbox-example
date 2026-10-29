@@ -224,10 +224,16 @@ public sealed class Invoice : Entity
         return Result.Success();
     }
 
-    /// <summary>A one-off fee on overdue invoices, as a percentage of the open balance.</summary>
-    public Result ApplyLateFee(decimal rate, DateOnly today)
+    /// <summary>
+    /// A one-off fee on invoices overdue by more than <paramref name="graceDays"/>, as a percentage of the open balance.
+    /// </summary>
+    /// <remarks>
+    /// The grace period also covers payments that are recorded but not applied yet: Payments reports them to Invoicing
+    /// through an event, a moment after the payment is recorded.
+    /// </remarks>
+    public Result ApplyLateFee(decimal rate, DateOnly today, int graceDays)
     {
-        if (!IsOverdue(today))
+        if (!IsOverdue(today.AddDays(-graceDays)))
         {
             return InvoiceErrors.NotOverdue(Id);
         }

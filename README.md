@@ -57,7 +57,8 @@ Business rules:
 - An **issued invoice is immutable**. Corrections are made with a **credit note**.
 - An invoice can be issued only if it has a billable amount and the client is not on hold.
 - Payment terms (for example net 30) set the due date when the invoice is issued.
-- **Overdue** invoices get a late fee once, applied by a background job.
+- **Overdue** invoices get a late fee once, applied by a background job after a **grace period**
+  (`Invoicing:LateFees:GraceDays`, 3 days by default).
 - A payment can't exceed the open balance of its invoice. If the balance drops after Payments checked it (a credit
   note in between), Invoicing refuses the payment and Payments marks it **Unapplied** for follow-up.
 
@@ -519,7 +520,9 @@ What it does not guarantee, and what follows from that:
   publisher's: a crash in between delivers the message again. Consumers must be idempotent
   (`Invoice.ApplyPayment` ignores a payment it already applied; releasing released time changes nothing).
 - **Eventual consistency.** Another module sees the effect a moment after the request returned (milliseconds when
-  the processor is woken in-process, at most `PollingInterval` otherwise). Don't read your own write across modules.
+  the processor is woken in-process, at most `PollingInterval` otherwise). Don't read your own write across modules,
+  and give decisions that depend on another module's events a margin: the late-fee job waits `GraceDays` past the
+  due date, so a payment that is recorded but not yet applied never triggers a fee.
 - **No ordering between consumers or events.** Rows are retried independently. Handlers check state rather than
   rely on arrival order.
 - **Retries don't fix business refusals.** A consumer that returns after a refusal (a payment the invoice can no
