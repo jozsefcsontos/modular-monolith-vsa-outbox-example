@@ -3,6 +3,7 @@ using Billable.Modules.Clients.PublicApi;
 using Billable.Modules.Invoicing.Domain;
 using Billable.Modules.Invoicing.Features.Shared;
 using Billable.Modules.Invoicing.Infrastructure;
+using Billable.Modules.Invoicing.PublicApi;
 using Billable.Modules.TimeTracking.PublicApi;
 
 namespace Billable.Modules.Invoicing.Features.IssueInvoice;
@@ -39,38 +40,41 @@ internal sealed class IssueInvoiceHandler(
         }
 
         // A draft is a snapshot: its time may have been billed elsewhere, changed or deleted since.
-        // Lock it first, with a command: TimeTracking may refuse, and a refusal must stop the issue.
+        // Reserve it first, with a command: TimeTracking may refuse, and a refusal must stop the issue.
         // The conflict is passed on as is (TimeTracking.TimeCannotBeBilled).
         var timeEntryIds = invoice.Lines.Where(l => l.TimeEntryId is not null).Select(l => l.TimeEntryId!.Value).ToList();
-        var locked = await timeTracking.LockEntriesAsync(invoice.Id, timeEntryIds, ct);
-        if (!locked.IsSuccess)
+        var reserved = await timeTracking.ReserveEntriesAsync(invoice.Id, timeEntryIds, ct);
+        if (!reserved.IsSuccess)
         {
-            return locked;
+            return reserved;
         }
 
-        // The lock is committed in TimeTracking's own DbContext. If the invoice is not saved, undo it.
-        try
-        {
-            var today = timeProvider.Today();
-            var number = $"INV-{today.Year}-{await db.NextInvoiceNumberAsync(ct):D5}";
+        // The reservation is committed in TimeTracking. Nothing below has to undo it: if the invoice is not saved,
+        // the reservation expires; if it is, InvoiceIssued (in the outbox, same transaction) confirms it.
+        var today = timeProvider.Today();
+        var number = $"INV-{today.Year}-{await db.NextInvoiceNumberAsync(ct):D5}";
 
-            var issued = invoice.Issue(number, today, client.PaymentTermDays, client.IsOnHold);
-            if (!issued.IsSuccess)
-            {
-                await timeTracking.ReleaseEntriesAsync(invoice.Id, CancellationToken.None);
-                return issued;
-            }
-
-            await db.SaveChangesAsync(ct);
-        }
-        catch
+        var issued = invoice.Issue(number, today, client.PaymentTermDays, client.IsOnHold);
+        if (!issued.IsSuccess)
         {
-            // Domain event handlers run before the commit, so an exception here means the invoice was not saved.
-            // CancellationToken.None: the undo must run even when the request was cancelled.
-            await timeTracking.ReleaseEntriesAsync(invoice.Id, CancellationToken.None);
-            throw;
+            return issued;
         }
 
+        await db.SaveChangesAsync(ct);
         return invoice.ToResponse();
+    }
+}
+
+/// <summary>
+/// Confirms the reserved time in TimeTracking. Runs inside the issue's transaction, so the event is stored if and only
+/// if the invoice is issued.
+/// </summary>
+internal sealed class InvoiceIssuedDomainEventHandler(IEventPublisher eventPublisher)
+    : IDomainEventHandler<InvoiceIssuedDomainEvent>
+{
+    public Task HandleAsync(InvoiceIssuedDomainEvent domainEvent, CancellationToken cancellationToken)
+    {
+        eventPublisher.Publish(new InvoiceIssuedIntegrationEvent(domainEvent.InvoiceId, domainEvent.TimeEntryIds));
+        return Task.CompletedTask;
     }
 }

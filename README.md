@@ -46,13 +46,14 @@ Freelance invoicing and time tracking.
 | Module | Responsibility |
 |---|---|
 | **Clients** | Clients, contract hourly rates, payment terms, on-hold status |
-| **TimeTracking** | Projects and time entries (billable / non-billable); entries are locked once billed |
+| **TimeTracking** | Projects and time entries (billable / non-billable); entries are locked once reserved or billed |
 | **Invoicing** | Invoices, invoice lines, credit notes, late fees (the rich domain) |
 | **Payments** | Recording received payments against invoices |
 
 Business rules:
 
-- A time entry can be edited or deleted only while it is **unbilled**. Once it is on an issued invoice it is **locked**.
+- A time entry can be edited or deleted only while it is **unbilled**. Issuing an invoice **reserves** its time and
+  the issue confirms it as **billed**; either way it is **locked**. Voiding the invoice releases it.
 - An **issued invoice is immutable**. Corrections are made with a **credit note**.
 - An invoice can be issued only if it has a billable amount and the client is not on hold.
 - Payment terms (for example net 30) set the due date when the invoice is issued.
@@ -65,7 +66,7 @@ Invoice lifecycle:
 ```mermaid
 stateDiagram-v2
     [*] --> Draft: CreateDraftInvoice
-    Draft --> Issued: Issue (locks the time)
+    Draft --> Issued: Issue (reserves, then bills the time)
     Issued --> PartiallyPaid: payment / credit note
     PartiallyPaid --> Paid: remaining balance settled
     Issued --> Paid: full payment / credit note
@@ -88,10 +89,11 @@ flowchart LR
 
     Invoicing -- "query: GetBillingProfile" --> Clients
     TimeTracking -- "query: Exists" --> Clients
-    Invoicing -- "query: GetUnbilledTime<br/>command: LockEntries / ReleaseEntries" --> TimeTracking
+    Invoicing -- "query: GetUnbilledTime<br/>command: ReserveEntries" --> TimeTracking
+    TimeTracking -- "query: GetBillingState" --> Invoicing
     Payments -- "query: GetPaymentInfo" --> Invoicing
 
-    Invoicing -. "event: InvoiceVoided" .-> TimeTracking
+    Invoicing -. "event: InvoiceIssued, InvoiceVoided" .-> TimeTracking
     Payments -. "event: PaymentReceived" .-> Invoicing
     Invoicing -. "event: PaymentNotApplied" .-> Payments
 ```
@@ -109,7 +111,7 @@ src/
   Billable.Common/             Tiny shared kernel (Entity, events, outbox, IHandler, IApiEndpoint, DB wiring)
   Billable.Modules.Clients/                Clients, rates, payment terms, on-hold
   Billable.Modules.Clients.PublicApi/
-  Billable.Modules.TimeTracking/           Projects and time entries (locked once billed)
+  Billable.Modules.TimeTracking/           Projects and time entries (reserved, then billed)
   Billable.Modules.TimeTracking.PublicApi/
   Billable.Modules.Invoicing/              Invoice aggregate, credit notes, late fees (rich domain)
   Billable.Modules.Invoicing.PublicApi/
@@ -148,7 +150,7 @@ Invoicing/
   Domain/                  Invoice aggregate (+ lines, credit notes, payment allocations), errors, domain events
   Features/
     CreateDraftInvoice/    Endpoint + request + validator, Handler
-    IssueInvoice/          Endpoint, Handler (locks the time in TimeTracking with a command first)
+    IssueInvoice/          Endpoint, Handler (reserves the time in TimeTracking with a command first)
     ApplyPayment/          Integration event handler (no endpoint: triggered by Payments)
     ApplyLateFees/         Background job + handler (triggered by time)
     ListInvoices/          Read slice: SQL projection, no aggregate
@@ -180,7 +182,7 @@ timer. The trigger is the slice's "endpoint"; the handler behind it looks the sa
   - **Synchronous calls** through `IXModuleApi`, which may expose both kinds of method:
     - **Queries**, when the caller needs another module's data to decide (`GetBillingProfileAsync`).
     - **Commands**, when the caller needs to know whether another module accepted a change and must
-      act on a refusal (`LockEntriesAsync`: Invoicing locks the drafted time before issuing).
+      act on a refusal (`ReserveEntriesAsync`: Invoicing reserves the drafted time before issuing).
       A command returns a `Result` for expected failures instead of throwing. Inside the owning module it works
       like a handler: load the aggregate, call one domain method, save. The owner's invariants still apply.
   - **Integration events**, when the publisher only states what happened and doesn't need an answer
@@ -298,7 +300,7 @@ more than it showed.
   unchanged (`if (!result.IsSuccess) return result;`).
 - Endpoints map results to HTTP with `ToMinimalApiResult()`, so the status code comes from the result's
   status. Validation uses the same path: `validator.ValidateRequestAsync(...)` returns a `Result`.
-- Module API commands return `Result` as well (`LockEntriesAsync` → `Result.Conflict` with the
+- Module API commands return `Result` as well (`ReserveEntriesAsync` → `Result.Conflict` with the
   `TimeTracking.TimeCannotBeBilled` code).
 
 ### Alternative: C# 15 unions
@@ -311,7 +313,7 @@ The signature then lists every way an operation can end, and the compiler checks
 | Aggregate **factory** | union of the entity and its failures | `union LogTimeOutcome(TimeEntry, ProjectArchived, InvalidHours)` |
 | Aggregate **state change** | `null` on success, otherwise a rejection (record or union) | `IssueRejection? Issue(...)`, `ProjectArchived? Archive()` |
 | **Handler** (the use case) | union of the response and *every* failure, named `XResult` | `union IssueInvoiceResult(InvoiceResponse, InvoiceNotFound, ClientNotFound, InvoiceNotDraft, ClientOnHold, NothingToBill, TimeCannotBeBilled)` |
-| **Module API command** | like a handler, but the union and its failure records are public, in the `PublicApi` project | `union LockEntriesResult(Success, TimeCannotBeBilled)` |
+| **Module API command** | like a handler, but the union and its failure records are public, in the `PublicApi` project | `union ReserveEntriesResult(Success, TimeCannotBeBilled)` |
 
 ```csharp
 // Errors: one record per failure, deriving from Error(Code, Message)
@@ -413,7 +415,9 @@ Manual, with no mapping library. Where a mapping lives depends on who uses the r
 
 ### Command: issuing an invoice
 
-The caller needs the answer, so Invoicing calls TimeTracking's command before saving its own change:
+The caller needs the answer, so Invoicing calls TimeTracking's command before saving its own change. The command
+and the issue commit in two `DbContext`s, so they can't be one transaction. The command therefore only **reserves**
+the time; the reservation becomes final through an event that commits *with* the issue:
 
 ```mermaid
 sequenceDiagram
@@ -421,25 +425,35 @@ sequenceDiagram
     participant C as Client app
     participant I as Invoicing<br/>IssueInvoiceHandler
     participant CL as Clients API
-    participant T as TimeTracking API
+    participant T as TimeTracking
 
     C->>I: POST /invoices/{id}/issue
     I->>CL: GetBillingProfileAsync
     CL-->>I: terms, on-hold status
     I->>I: invoice.CanBeIssued(...)
-    I->>T: LockEntriesAsync(invoiceId, entryIds)
+    I->>T: ReserveEntriesAsync(invoiceId, entryIds)
     alt refused (billed elsewhere, not billable, deleted)
         T-->>I: TimeCannotBeBilled
         I-->>C: 409, nothing issued
-    else locked (all or none, committed in TimeTracking)
+    else reserved (all or none, until now + Duration)
         T-->>I: Success
-        I->>I: invoice.Issue(number, ...) + SaveChanges
-        opt issue rejected or save failed
-            I->>T: ReleaseEntriesAsync (undo the lock)
-        end
+        I->>I: invoice.Issue(...) + SaveChanges<br/>(+ InvoiceIssued in the outbox, same transaction)
         I-->>C: 200 invoice
+        I--)T: InvoiceIssued (outbox, after the commit)
+        T->>T: confirm: reserved → billed
     end
+    note over T: Expiry job (backstop): an expired reservation is confirmed<br/>if Invoicing says the invoice is issued, released otherwise
 ```
+
+Every outcome is covered without a compensating call:
+
+| What happens | Result |
+|---|---|
+| Issue commits | `InvoiceIssued` is in the outbox: the reservation is confirmed, even after a crash |
+| Issue fails or the process stops before the commit | No event; the reservation expires and the time is released |
+| The event is late (processor down longer than the reservation) | The expiry job asks Invoicing (`GetBillingStateAsync`): issued, so it confirms |
+| The invoice is voided before `InvoiceIssued` arrives | The void released the time; the late confirmation finds nothing reserved and takes nothing |
+| The user issues again after a failure | Reserving is idempotent per invoice: the same reservation is extended |
 
 ### Events: recording a payment
 
@@ -473,7 +487,7 @@ sequenceDiagram
 All events:
 
 ```
-Invoice.Issue()   → InvoiceIssuedDomainEvent   (nothing handles it yet: the time was locked by the command above)
+Invoice.Issue()   → InvoiceIssuedDomainEvent   → InvoiceIssuedIntegrationEvent   → outbox → TimeTracking confirms the reserved time
 Invoice.Void()    → InvoiceVoidedDomainEvent   → InvoiceVoidedIntegrationEvent   → outbox → TimeTracking releases entries
 Payment.Record()  → PaymentRecordedDomainEvent → PaymentReceivedIntegrationEvent → outbox → Invoicing applies payment
 Invoice (paid)    → InvoicePaidDomainEvent     → outbox → Invoicing sends the receipt (after-commit handler)
@@ -526,10 +540,14 @@ so the processor publishes each event once to a broker, and each consumer dedupl
 
 - **Cross-module commands aren't atomic.** A command saves in the callee's `DbContext`, and the caller
   saves in its own. Call the command first and save your own change only if it succeeded, so a refusal
-  leaves nothing half-done. If your own save then fails, the callee's change stays: undo it with a
-  compensating command. `IssueInvoiceHandler` shows the pattern: lock, issue, undo on failure.
-  (Sharing one transaction across both `DbContext`s would also work, because all modules use one
-  database, but it ties the modules to that database for good.)
+  leaves nothing half-done. For the rest, prefer a **reservation** to a compensating command: the command
+  makes a provisional change that expires, and the caller's own transaction confirms it through an event
+  (`ReserveEntriesAsync` + `InvoiceIssued`, see [Command: issuing an invoice](#command-issuing-an-invoice)). A compensating call
+  is itself a remote call that can fail or never run; an expiry can't. (Sharing one transaction across both
+  `DbContext`s would also work, because all modules use one database, but it ties the modules to that database for good.)
+- **A request slower than the reservation.** If issuing takes longer than `TimeTracking:Reservations:Duration`
+  and the expiry job asks Invoicing before the issue commits, the time is released while the invoice gets issued.
+  The confirmation then logs a warning instead of billing the time twice. Keep the duration well above the request timeout.
 - **Outbox rows refer to types by name.** Renaming or moving an event or consumer type orphans its pending rows
   (they are dead-lettered with "no consumer"). Drain the outbox before such a rename.
 - Invoice numbers come from a PostgreSQL sequence: unique, but gaps are possible.

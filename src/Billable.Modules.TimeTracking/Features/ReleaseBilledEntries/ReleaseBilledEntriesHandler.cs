@@ -3,8 +3,8 @@ using Billable.Modules.TimeTracking.Infrastructure;
 namespace Billable.Modules.TimeTracking.Features.ReleaseBilledEntries;
 
 /// <summary>
-/// Makes the entries billed on an invoice billable again. Two triggers: the <c>InvoiceVoided</c> event,
-/// and the <c>ITimeTrackingModuleApi.ReleaseEntriesAsync</c> command (Invoicing undoing a lock when issuing fails).
+/// Makes the entries reserved for or billed on a voided invoice billable again. Triggered by the <c>InvoiceVoided</c>
+/// event. (Expired reservations of invoices that were never issued are released by <c>ExpireReservations</c>.)
 /// </summary>
 internal sealed class ReleaseBilledEntriesHandler(TimeTrackingDbContext db, ILogger<ReleaseBilledEntriesHandler> logger) : IHandler
 {

@@ -159,6 +159,16 @@ namespace Billable.Modules.TimeTracking.Infrastructure.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("project_id");
 
+                    b.Property<DateTimeOffset?>("ReservedUntil")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("reserved_until");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
                     b.HasKey("Id")
                         .HasName("pk_time_entries");
 
@@ -167,6 +177,10 @@ namespace Billable.Modules.TimeTracking.Infrastructure.Migrations
 
                     b.HasIndex("ProjectId")
                         .HasDatabaseName("ix_time_entries_project_id");
+
+                    b.HasIndex("ReservedUntil")
+                        .HasDatabaseName("ix_time_entries_reserved_until")
+                        .HasFilter("reserved_until IS NOT NULL");
 
                     b.HasIndex("ClientId", "Date")
                         .HasDatabaseName("ix_time_entries_client_id_date");

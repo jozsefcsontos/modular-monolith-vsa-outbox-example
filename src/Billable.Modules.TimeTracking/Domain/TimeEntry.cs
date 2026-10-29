@@ -1,8 +1,16 @@
 namespace Billable.Modules.TimeTracking.Domain;
 
 /// <summary>
-/// A block of work. Editable while unbilled; locked once it appears on an issued invoice.
+/// A block of work. Editable while unbilled; locked once an invoice reserves it.
 /// </summary>
+/// <remarks>
+/// Billing has two steps, because Invoicing reserves the time before it issues, in its own transaction:
+/// <list type="bullet">
+/// <item><b>Reserved</b>: <see cref="InvoiceId"/> and <see cref="ReservedUntil"/> set. Confirmed when the invoice is
+/// issued, released when the reservation expires and the invoice was not issued.</item>
+/// <item><b>Billed</b>: <see cref="InvoiceId"/> set, <see cref="ReservedUntil"/> null.</item>
+/// </list>
+/// </remarks>
 public sealed class TimeEntry : Entity
 {
     private const decimal MaxHoursPerEntry = 24m;
@@ -25,10 +33,15 @@ public sealed class TimeEntry : Entity
 
     public bool IsBillable { get; private set; }
 
-    /// <summary>The issued invoice this entry is billed on, if any.</summary>
+    /// <summary>The invoice this entry is reserved for or billed on, if any.</summary>
     public Guid? InvoiceId { get; private set; }
 
+    /// <summary>Set while the entry is only reserved: the invoice has not been confirmed as issued yet.</summary>
+    public DateTimeOffset? ReservedUntil { get; private set; }
+
     public bool IsLocked => InvoiceId is not null;
+
+    public bool IsReserved => InvoiceId is not null && ReservedUntil is not null;
 
     public static Result<TimeEntry> Log(Project project, DateOnly date, decimal hours, string description, bool isBillable)
     {
@@ -78,11 +91,19 @@ public sealed class TimeEntry : Entity
     public Result EnsureCanBeDeleted() =>
         IsLocked ? TimeTrackingErrors.EntryLocked(Id) : Result.Success();
 
-    /// <summary>Idempotent: billing the same invoice twice is a no-op.</summary>
-    public Result MarkBilled(Guid invoiceId)
+    /// <summary>
+    /// Reserves the entry for an invoice until <paramref name="until"/>. Idempotent for the same invoice: a pending
+    /// reservation is extended (issuing again after a failure), a confirmed one stays as it is.
+    /// </summary>
+    public Result Reserve(Guid invoiceId, DateTimeOffset until)
     {
         if (InvoiceId == invoiceId)
         {
+            if (ReservedUntil is not null)
+            {
+                ReservedUntil = until;
+            }
+
             return Result.Success();
         }
 
@@ -97,14 +118,33 @@ public sealed class TimeEntry : Entity
         }
 
         InvoiceId = invoiceId;
+        ReservedUntil = until;
         return Result.Success();
     }
 
+    /// <summary>
+    /// The invoice was issued: the reservation becomes final. Only an entry still reserved for this invoice is
+    /// confirmed. A released entry is not taken again: the release may have come from a later void.
+    /// </summary>
+    /// <returns><c>false</c> if the entry is no longer reserved for the invoice.</returns>
+    public bool ConfirmBilled(Guid invoiceId)
+    {
+        if (InvoiceId != invoiceId)
+        {
+            return false;
+        }
+
+        ReservedUntil = null;
+        return true;
+    }
+
+    /// <summary>Makes the entry billable again, whether it was reserved for or billed on the invoice.</summary>
     public void ReleaseFrom(Guid invoiceId)
     {
         if (InvoiceId == invoiceId)
         {
             InvoiceId = null;
+            ReservedUntil = null;
         }
     }
 

@@ -15,7 +15,7 @@ internal static class TimeTrackingErrors
         Result.NotFound($"TimeTracking.EntryNotFound: time entry '{entryId}' was not found.");
 
     public static Result EntryLocked(Guid entryId) =>
-        Result.Conflict($"TimeTracking.EntryLocked: time entry '{entryId}' is billed and can no longer change.");
+        Result.Conflict($"TimeTracking.EntryLocked: time entry '{entryId}' is reserved for or billed on an invoice and can no longer change.");
 
     public static Result EntryNotBillable(Guid entryId) =>
         Result.Conflict($"TimeTracking.EntryNotBillable: time entry '{entryId}' is not billable.");

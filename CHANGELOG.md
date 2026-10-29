@@ -24,6 +24,12 @@ eventually consistent and the event handler contracts change.
 - Refused payments are reported back: `Invoice.RefusePayment(...)` raises `PaymentRefusedDomainEvent`, published as
   `PaymentNotAppliedIntegrationEvent`, and Payments marks the payment `Unapplied` with the reason. Payments get a
   `Status` (`Recorded` / `Unapplied`) and `UnappliedReason`, also in the API response (migration `PaymentStatus`).
+- Time reservations: issuing an invoice reserves its time (`TimeEntry.ReservedUntil`), and `InvoiceIssuedIntegrationEvent`
+  (in the outbox, with the issue) confirms it. `ExpireReservations` job settles expired reservations: confirmed if
+  Invoicing reports the invoice issued (`IInvoicingModuleApi.GetBillingStateAsync`), released otherwise. Settings in
+  `TimeTracking:Reservations`. Time entries get an `xmin` concurrency token and `reservedUntil` in the API response
+  (migration `TimeEntryReservations`).
+- `appsettings.json` lists the `Outbox` and `TimeTracking:Reservations` settings with their defaults.
 
 ### Changed
 
@@ -35,7 +41,9 @@ eventually consistent and the event handler contracts change.
   `IIntegrationEventHandler<T>` is now an outbox consumer.
 - `IEventPublisher.Publish(...)` (synchronous; it writes to the outbox) replaces `PublishAsync(...)`, and throws
   outside a domain event handler.
-- `IssueInvoiceHandler` no longer needs `IsSaved()`: an exception from `SaveChanges` again means nothing was saved.
+- **`ITimeTrackingModuleApi.LockEntriesAsync` is replaced by `ReserveEntriesAsync`**, and `ReleaseEntriesAsync` is
+  removed: `IssueInvoiceHandler` no longer undoes anything (no try/catch, no `IsSaved()`); an unconfirmed reservation
+  expires instead. The `LockBilledEntries` slice is now `ReserveEntries`.
 - Event handlers are registered by `AddModuleFeatures` with the rest of the module; `AddEventBus` is gone.
 
 ### Removed

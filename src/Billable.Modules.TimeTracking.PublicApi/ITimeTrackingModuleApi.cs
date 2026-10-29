@@ -6,22 +6,23 @@ public interface ITimeTrackingModuleApi
 {
     // Queries
 
-    /// <summary>Billable, not yet invoiced time of a client in a period (inclusive).</summary>
+    /// <summary>Billable time of a client in a period (inclusive) that is not reserved for or billed on an invoice.</summary>
     Task<IReadOnlyList<UnbilledTimeEntry>> GetUnbilledTimeAsync(
         Guid clientId, DateOnly from, DateOnly to, CancellationToken cancellationToken = default);
 
     // Commands
 
     /// <summary>
-    /// Bills the given time entries on an invoice and locks them: all or none.
-    /// Idempotent for the same invoice. Returns a <c>Conflict</c> (code <c>TimeTracking.TimeCannotBeBilled</c>)
-    /// listing every entry that is on another invoice, is not billable or no longer exists; nothing is locked then.
+    /// Reserves the given time entries for an invoice that is about to be issued: all or none. Idempotent for the same
+    /// invoice. Returns a <c>Conflict</c> (code <c>TimeTracking.TimeCannotBeBilled</c>) listing every entry that is on
+    /// another invoice, is not billable or no longer exists; nothing is reserved then.
     /// </summary>
-    Task<Result> LockEntriesAsync(
+    /// <remarks>
+    /// The reservation becomes final when the invoice's <c>InvoiceIssued</c> event arrives. If the invoice is never
+    /// issued, the reservation expires and the time is released: the caller has nothing to undo.
+    /// </remarks>
+    Task<Result> ReserveEntriesAsync(
         Guid invoiceId, IReadOnlyCollection<Guid> timeEntryIds, CancellationToken cancellationToken = default);
-
-    /// <summary>Releases every entry billed on the invoice. Cannot fail; used to undo <see cref="LockEntriesAsync"/>.</summary>
-    Task ReleaseEntriesAsync(Guid invoiceId, CancellationToken cancellationToken = default);
 }
 
 public sealed record UnbilledTimeEntry(
