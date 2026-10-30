@@ -7,8 +7,23 @@ behaviour or contracts that a project built on the previous version relies on.
 
 ## Unreleased
 
-Toward 2.0.0: a transactional outbox. Breaking, because event delivery changes from synchronous to
-eventually consistent and the event handler contracts change.
+## 2.0.0 - 2026-10-30
+
+A transactional outbox per module, reservations instead of lock + undo, refusals reported as events, and a test
+suite. Breaking, because event delivery changes from synchronous to eventually consistent and the event handler
+and module API contracts change.
+
+### Upgrading a project built on 1.x
+
+1. Remove SlimMessageBus (package, `AddEventBus`). Change handlers to `HandleAsync(event, ct)` and pick the contract
+   by when they must run: `IDomainEventHandler<T>` (in the transaction), `IAfterCommitDomainEventHandler<T>` (side
+   effects after the commit) or `IIntegrationEventHandler<T>` (another module's event).
+2. Replace `await publisher.PublishAsync(e)` with `publisher.Publish(e)` inside a domain event handler.
+3. Add `.AddOutbox()` to each module's `OnModelCreating` and create a migration per module.
+4. Make every integration event consumer idempotent (a unique key per event or per business id), and handle a
+   refusal by publishing an event back instead of throwing.
+5. Anything that read another module's change right after publishing now sees it a moment later: give such
+   decisions a margin (see the late-fee grace period) or a reservation.
 
 ### Added
 
