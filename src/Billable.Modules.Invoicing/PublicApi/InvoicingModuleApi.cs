@@ -16,4 +16,22 @@ internal sealed class InvoicingModuleApi(InvoicingDbContext db) : IInvoicingModu
                 i.Total + i.LateFee - i.AmountPaid - i.AmountCredited,
                 i.Status == InvoiceStatus.Issued || i.Status == InvoiceStatus.PartiallyPaid))
             .SingleOrDefaultAsync(cancellationToken);
+
+    public async Task<InvoiceBillingState> GetBillingStateAsync(Guid invoiceId, CancellationToken cancellationToken = default)
+    {
+        var status = await db.Invoices
+            .AsNoTracking()
+            .Where(i => i.Id == invoiceId)
+            .Select(i => (InvoiceStatus?)i.Status)
+            .SingleOrDefaultAsync(cancellationToken);
+
+        return status switch
+        {
+            null => InvoiceBillingState.NotFound,
+            InvoiceStatus.Draft => InvoiceBillingState.Draft,
+            InvoiceStatus.Void => InvoiceBillingState.Void,
+            InvoiceStatus.Issued or InvoiceStatus.PartiallyPaid or InvoiceStatus.Paid => InvoiceBillingState.Issued,
+            _ => throw new InvalidOperationException($"Unknown invoice status {status}."),
+        };
+    }
 }

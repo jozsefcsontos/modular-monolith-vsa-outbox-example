@@ -12,7 +12,7 @@ internal sealed class PaymentsDbContext(DbContextOptions<PaymentsDbContext> opti
     {
         modelBuilder.HasDefaultSchema(PaymentsModule.Schema);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(PaymentsDbContext).Assembly);
-        modelBuilder.IgnoreDomainEvents();
+        modelBuilder.IgnoreDomainEvents().AddOutbox();
     }
 }
 
@@ -25,6 +25,7 @@ internal sealed class PaymentConfiguration : IEntityTypeConfiguration<Payment>
         builder.Property(p => p.Amount).HasPrecision(18, 2);
         builder.Property(p => p.Currency).HasMaxLength(3).IsFixedLength();
         builder.Property(p => p.Reference).HasMaxLength(100);
+        builder.Property(p => p.Status).HasConversion<string>().HasMaxLength(20);
         builder.HasIndex(p => p.InvoiceId);
         builder.HasIndex(p => p.Reference).IsUnique();
     }

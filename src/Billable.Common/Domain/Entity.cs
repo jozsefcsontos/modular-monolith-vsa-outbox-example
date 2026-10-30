@@ -1,9 +1,8 @@
 namespace Billable.Common.Domain;
 
 /// <summary>
-/// Base class for aggregates. Aggregates raise domain events; the
-/// <c>PublishDomainEventsInterceptor</c> dispatches them after <c>SaveChanges</c>.
-/// Handlers never publish domain events themselves.
+/// Base class for aggregates. Aggregates raise domain events; the <c>DispatchDomainEventsInterceptor</c>
+/// dispatches them inside <c>SaveChanges</c>, before the commit. Handlers never publish domain events themselves.
 /// </summary>
 public abstract class Entity
 {

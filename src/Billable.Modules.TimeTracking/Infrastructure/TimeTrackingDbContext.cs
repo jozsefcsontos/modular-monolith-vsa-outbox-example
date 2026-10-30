@@ -14,7 +14,7 @@ internal sealed class TimeTrackingDbContext(DbContextOptions<TimeTrackingDbConte
     {
         modelBuilder.HasDefaultSchema(TimeTrackingModule.Schema);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(TimeTrackingDbContext).Assembly);
-        modelBuilder.IgnoreDomainEvents();
+        modelBuilder.IgnoreDomainEvents().AddOutbox();
     }
 }
 
@@ -40,5 +40,9 @@ internal sealed class TimeEntryConfiguration : IEntityTypeConfiguration<TimeEntr
         builder.HasOne<Project>().WithMany().HasForeignKey(e => e.ProjectId);
         builder.HasIndex(e => new { e.ClientId, e.Date });
         builder.HasIndex(e => e.InvoiceId);
+        builder.HasIndex(e => e.ReservedUntil).HasFilter("reserved_until IS NOT NULL");
+
+        // Optimistic concurrency on PostgreSQL's xmin: the expiry job and the InvoiceIssued handler may change the same entry.
+        builder.Property<uint>("Version").IsRowVersion();
     }
 }

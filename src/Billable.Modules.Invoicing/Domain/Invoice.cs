@@ -192,6 +192,20 @@ public sealed class Invoice : Entity
         return Result.Success();
     }
 
+    /// <summary>
+    /// Records that a payment received for this invoice could not be applied (see <see cref="ApplyPayment"/>), so the
+    /// module that recorded it can follow up. The invoice itself does not change.
+    /// </summary>
+    public void RefusePayment(Guid paymentId, string reason)
+    {
+        if (_payments.Any(p => p.PaymentId == paymentId))
+        {
+            throw new InvalidOperationException($"Payment '{paymentId}' is already applied to invoice '{Id}'; it can't be refused.");
+        }
+
+        Raise(new PaymentRefusedDomainEvent(Id, paymentId, reason));
+    }
+
     public Result IssueCreditNote(decimal amount, string reason, DateOnly today)
     {
         if (!IsOpen)
@@ -210,10 +224,16 @@ public sealed class Invoice : Entity
         return Result.Success();
     }
 
-    /// <summary>A one-off fee on overdue invoices, as a percentage of the open balance.</summary>
-    public Result ApplyLateFee(decimal rate, DateOnly today)
+    /// <summary>
+    /// A one-off fee on invoices overdue by more than <paramref name="graceDays"/>, as a percentage of the open balance.
+    /// </summary>
+    /// <remarks>
+    /// The grace period also covers payments that are recorded but not applied yet: Payments reports them to Invoicing
+    /// through an event, a moment after the payment is recorded.
+    /// </remarks>
+    public Result ApplyLateFee(decimal rate, DateOnly today, int graceDays)
     {
-        if (!IsOverdue(today))
+        if (!IsOverdue(today.AddDays(-graceDays)))
         {
             return InvoiceErrors.NotOverdue(Id);
         }

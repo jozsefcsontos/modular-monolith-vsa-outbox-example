@@ -12,6 +12,12 @@ internal sealed class LateFeeOptions
     /// <summary>Fraction of the open balance, e.g. 0.02 = 2 %.</summary>
     public decimal Rate { get; init; } = 0.02m;
 
+    /// <summary>
+    /// Days after the due date before the fee applies. Must exceed the time a recorded payment can take to reach
+    /// Invoicing (the outbox delivers within seconds, retries within minutes), so a paid invoice is never charged.
+    /// </summary>
+    public int GraceDays { get; init; } = 3;
+
     public TimeSpan Interval { get; init; } = TimeSpan.FromHours(1);
 }
 
@@ -50,16 +56,17 @@ internal sealed class ApplyLateFeesHandler(
     public async Task HandleAsync(CancellationToken ct)
     {
         var today = timeProvider.Today();
+        var dueBefore = today.AddDays(-options.Value.GraceDays);
 
         var overdue = await db.Invoices
             .Where(i => (i.Status == InvoiceStatus.Issued || i.Status == InvoiceStatus.PartiallyPaid)
-                        && i.DueOn < today
+                        && i.DueOn < dueBefore
                         && i.LateFee == 0)
             .ToListAsync(ct);
 
         foreach (var invoice in overdue)
         {
-            invoice.ApplyLateFee(options.Value.Rate, today);
+            invoice.ApplyLateFee(options.Value.Rate, today, options.Value.GraceDays);
         }
 
         await db.SaveChangesAsync(ct);

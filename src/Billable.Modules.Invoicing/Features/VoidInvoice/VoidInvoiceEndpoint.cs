@@ -59,10 +59,16 @@ internal sealed class VoidInvoiceHandler(InvoicingDbContext db) : IHandler
     }
 }
 
-/// <summary>Voiding an issued invoice releases its time entries in TimeTracking.</summary>
+/// <summary>
+/// Voiding an issued invoice releases its time entries in TimeTracking. Runs inside the void's transaction:
+/// the integration event goes to the outbox together with the voided invoice.
+/// </summary>
 internal sealed class InvoiceVoidedDomainEventHandler(IEventPublisher eventPublisher)
     : IDomainEventHandler<InvoiceVoidedDomainEvent>
 {
-    public Task OnHandle(InvoiceVoidedDomainEvent message, CancellationToken cancellationToken) =>
-        eventPublisher.PublishAsync(new InvoiceVoidedIntegrationEvent(message.InvoiceId, message.TimeEntryIds), cancellationToken);
+    public Task HandleAsync(InvoiceVoidedDomainEvent domainEvent, CancellationToken cancellationToken)
+    {
+        eventPublisher.Publish(new InvoiceVoidedIntegrationEvent(domainEvent.InvoiceId, domainEvent.TimeEntryIds));
+        return Task.CompletedTask;
+    }
 }

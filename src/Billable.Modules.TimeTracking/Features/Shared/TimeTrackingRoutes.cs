@@ -24,7 +24,8 @@ internal sealed record TimeEntryResponse(
     decimal Hours,
     string Description,
     bool IsBillable,
-    Guid? InvoiceId);
+    Guid? InvoiceId,
+    DateTimeOffset? ReservedUntil);
 
 internal static class ProjectMappings
 {
@@ -47,7 +48,7 @@ internal static class TimeEntryMappings
     /// (<c>.Select(TimeEntryMappings.Projection)</c>); <c>ToResponse()</c> runs the same expression in memory.
     /// </summary>
     public static readonly Expression<Func<TimeEntry, TimeEntryResponse>> Projection =
-        e => new TimeEntryResponse(e.Id, e.ProjectId, e.ClientId, e.Date, e.Hours, e.Description, e.IsBillable, e.InvoiceId);
+        e => new TimeEntryResponse(e.Id, e.ProjectId, e.ClientId, e.Date, e.Hours, e.Description, e.IsBillable, e.InvoiceId, e.ReservedUntil);
 
     private static readonly Func<TimeEntry, TimeEntryResponse> Map = Projection.Compile();
 

@@ -1,4 +1,5 @@
 using Billable.Common.Domain;
+using Billable.Common.Outbox;
 using Microsoft.EntityFrameworkCore;
 
 namespace Billable.Common.Persistence;
@@ -18,6 +19,13 @@ public static class ModelBuilderExtensions
             modelBuilder.Entity(type).Ignore(nameof(Entity.DomainEvents));
         }
 
+        return modelBuilder;
+    }
+
+    /// <summary>Adds the module's <c>outbox_messages</c> table, in the module's default schema.</summary>
+    public static ModelBuilder AddOutbox(this ModelBuilder modelBuilder)
+    {
+        modelBuilder.ApplyConfiguration(new OutboxMessageConfiguration());
         return modelBuilder;
     }
 }

@@ -21,7 +21,7 @@ internal sealed class InvoicingDbContext(DbContextOptions<InvoicingDbContext> op
         modelBuilder.HasDefaultSchema(InvoicingModule.Schema);
         modelBuilder.HasSequence<long>(InvoiceNumberSequence);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(InvoicingDbContext).Assembly);
-        modelBuilder.IgnoreDomainEvents();
+        modelBuilder.IgnoreDomainEvents().AddOutbox();
     }
 }
 
