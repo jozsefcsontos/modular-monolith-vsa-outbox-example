@@ -15,6 +15,10 @@
     <Project Path="src/Billable.Modules.Payments/Billable.Modules.Payments.csproj" />
     <Project Path="src/Billable.Modules.Payments.PublicApi/Billable.Modules.Payments.PublicApi.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Billable.ArchitectureTests/Billable.ArchitectureTests.csproj" />
+    <Project Path="tests/Billable.IntegrationTests/Billable.IntegrationTests.csproj" />
+  </Folder>
   <Folder Name="/Solution Items/">
     <File Path="Directory.Build.props" />
     <File Path="Directory.Modules.props" />

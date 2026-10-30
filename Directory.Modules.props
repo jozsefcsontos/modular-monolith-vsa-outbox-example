@@ -17,6 +17,8 @@
     <Using Include="Microsoft.Extensions.DependencyInjection" />
     <Using Include="Microsoft.Extensions.Hosting" />
     <Using Include="Microsoft.Extensions.Logging" />
+    <!-- The integration tests run job handlers directly instead of waiting for their timers. -->
+    <InternalsVisibleTo Include="Billable.IntegrationTests" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="$(MSBuildThisFileDirectory)src/Billable.Common/Billable.Common.csproj" />

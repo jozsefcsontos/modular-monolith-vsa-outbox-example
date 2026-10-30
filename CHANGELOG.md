@@ -33,6 +33,12 @@ eventually consistent and the event handler contracts change.
 - Late-fee grace period: `Invoicing:LateFees:GraceDays` (default 3). The fee applies only to invoices overdue by more
   than that, so a payment still on its way through the outbox never triggers one. `Invoice.ApplyLateFee` takes
   `graceDays`.
+- Tests (`tests/`, xUnit v3 on Microsoft.Testing.Platform):
+  - `Billable.ArchitectureTests`: module boundaries, `PublicApi` contents, domain layering, where events live.
+  - `Billable.IntegrationTests`: the API on PostgreSQL (Testcontainers). `DeliverOutboxAsync` delivers every
+    message twice, `HoldOutboxAsync` holds a module's outbox back. Covers the cross-module flows, reservations,
+    late fees, dead-lettering, trace context and two instances sharing an outbox.
+  - README section *Tests*.
 
 ### Changed
 
@@ -48,6 +54,8 @@ eventually consistent and the event handler contracts change.
   removed: `IssueInvoiceHandler` no longer undoes anything (no try/catch, no `IsSaved()`); an unconfirmed reservation
   expires instead. The `LockBilledEntries` slice is now `ReserveEntries`.
 - Event handlers are registered by `AddModuleFeatures` with the rest of the module; `AddEventBus` is gone.
+- `global.json` selects Microsoft.Testing.Platform for `dotnet test`. `Program` is `public partial` for
+  `WebApplicationFactory`, and module internals are visible to `Billable.IntegrationTests` (`Directory.Modules.props`).
 
 ### Removed
 

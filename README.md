@@ -24,6 +24,7 @@ applied to the template: a major version changes behaviour a project built on th
 - [Cross-module flow](#cross-module-flow)
 - [Delivery guarantees](#delivery-guarantees)
 - [Known limits](#known-limits)
+- [Tests](#tests)
 - [Migrations](#migrations)
 - [Starting a new project from this example](#starting-a-new-project-from-this-example)
 - [Further reading](#further-reading)
@@ -38,6 +39,10 @@ dotnet run --project src/Billable.AppHost
 
 The Aspire dashboard opens. PostgreSQL and pgAdmin start in containers, the API waits for the
 database and applies migrations (Development only). API reference: `https://localhost:7180/scalar`.
+
+```bash
+dotnet test   # architecture tests, and integration tests on a PostgreSQL container (Docker)
+```
 
 ## Example domain
 
@@ -118,6 +123,9 @@ src/
   Billable.Modules.Invoicing.PublicApi/
   Billable.Modules.Payments/               Recorded payments
   Billable.Modules.Payments.PublicApi/
+tests/
+  Billable.ArchitectureTests/  Module boundaries and layering rules
+  Billable.IntegrationTests/   The API on PostgreSQL (Testcontainers); every message delivered twice
 ```
 
 Each module has two projects:
@@ -553,7 +561,44 @@ so the processor publishes each event once to a broker, and each consumer dedupl
   The confirmation then logs a warning instead of billing the time twice. Keep the duration well above the request timeout.
 - **Outbox rows refer to types by name.** Renaming or moving an event or consumer type orphans its pending rows
   (they are dead-lettered with "no consumer"). Drain the outbox before such a rename.
+- **After-commit side effects run at least once.** `InvoicePaidHandler` (the receipt) can run twice when a message
+  is redelivered. Make such a side effect idempotent where it lands, for example with the event id as the
+  idempotency key at the e-mail or payment provider.
 - Invoice numbers come from a PostgreSQL sequence: unique, but gaps are possible.
+
+## Tests
+
+```bash
+dotnet test                                       # everything; the integration tests need Docker
+dotnet test --project tests/Billable.ArchitectureTests
+```
+
+The solution runs tests with Microsoft.Testing.Platform (`global.json`) and xUnit v3.
+
+**Architecture tests** (`Billable.ArchitectureTests`) check the rules that keep modules separable:
+
+- a module references other modules only through their `.PublicApi` project
+- a `.PublicApi` project references no module implementation, EF Core or ASP.NET Core
+- `Domain/` depends on neither EF Core, ASP.NET Core, nor the module's `Features/` or `Infrastructure/`
+- integration events are declared in a `.PublicApi` project, domain events in `Domain/`, and domain events are
+  handled only in the module that raises them.
+
+A new module joins every rule by adding one line to `Module.All`.
+
+**Integration tests** (`Billable.IntegrationTests`) run the real API (`WebApplicationFactory`) on PostgreSQL in a
+container (Testcontainers), one database for the run. Each test creates its own client, so tests don't see each
+other's data. `BillableApi` gives them:
+
+| Helper | What it does |
+|---|---|
+| `DeliverOutboxAsync()` | Waits until every module's outbox is delivered, then **delivers every message again** and waits again. Assertions after it see the state after a duplicate delivery, so every scenario also tests that its consumers are idempotent. Fails on a dead-lettered message. |
+| `HoldOutboxAsync(schema)` | Holds back the messages a module writes until disposed: "the outbox is behind", without timing tricks (used for the refused payment). |
+| `RunAsync<T>(...)` | Runs a service in its own scope, such as a job's handler, instead of waiting for its timer. |
+| `ScalarAsync`, `ExecuteAsync` | SQL for the setup the API can't reach, such as a due date in the past. |
+
+The scenarios: issue and confirm, payment, refused payment, void and late `InvoiceIssued`, reservations that
+expire (released or confirmed), the late-fee grace period, dead-lettering with the health check, trace context,
+and two API instances sharing one outbox.
 
 ## Migrations
 
@@ -575,6 +620,7 @@ dotnet ef migrations add <Name> --project src/Billable.Modules.Invoicing \
 3. Replace the four modules with your own, keeping the module shape: `Domain/`, `Features/`,
    `Infrastructure/`, `PublicApi/`, plus a `.PublicApi` project.
 4. Delete the example migrations and create an `Initial` migration per module.
+   List your modules in `Module.All` (architecture tests) and replace the example integration tests.
 5. Decide on [Ardalis.Result or unions](#results-and-errors) before writing the first module: switching
    later touches every aggregate, handler and endpoint.
 6. Keep the parts of this README that still apply (conventions, design decisions) in your
