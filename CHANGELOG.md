@@ -7,6 +7,13 @@ behaviour or contracts that a project built on the previous version relies on.
 
 ## Unreleased
 
+### Added
+
+- `docs/concepts.md`: a short introduction for readers new to the ideas behind this example (modular monolith,
+  module boundaries, Vertical Slice Architecture, domain model, domain and integration events, the transactional
+  outbox, idempotency and eventual consistency), in simple words with diagrams. It includes benefits, costs and when
+  to use each idea, how saving triggers domain events, and a glossary. The README links to it at the top.
+
 ## 2.0.0 - 2026-10-30
 
 A transactional outbox per module, reservations instead of lock + undo, refusals reported as events, and a test

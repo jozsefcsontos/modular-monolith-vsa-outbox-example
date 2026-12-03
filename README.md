@@ -9,6 +9,9 @@ events through a transactional outbox · Ardalis.Result · Minimal APIs · EF Co
 
 C# 15 unions are a documented alternative to Ardalis.Result: see [Results and errors](#results-and-errors).
 
+**New to modular monoliths, vertical slices or the outbox?** Start with [Concepts](docs/concepts.md): a short
+introduction with diagrams.
+
 Changes are listed in the [changelog](CHANGELOG.md). Versions follow [SemVer](https://semver.org/),
 applied to the template: a major version changes behaviour a project built on the previous one relies on.
 
