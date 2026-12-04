@@ -31,6 +31,7 @@ applied to the template: a major version changes behaviour a project built on th
 - [Migrations](#migrations)
 - [Starting a new project from this example](#starting-a-new-project-from-this-example)
 - [Further reading](#further-reading)
+- [License](#license)
 
 ## Quick start
 
@@ -634,3 +635,7 @@ dotnet ef migrations add <Name> --project src/Billable.Modules.Invoicing \
 - Anton Martyniuk: [How to structure production apps with Vertical Slice Architecture in .NET (2026)](https://antondevtips.com/blog/how-to-structure-production-apps-with-vertical-slice-architecture-in-dotnet-in-2026)
 - Anton Martyniuk: [New features in .NET 11 and C# 15](https://antondevtips.com/blog/new-features-in-dotnet-11-and-csharp-15)
 - Jimmy Bogard on Vertical Slice Architecture: start with simple handlers, push logic into the domain model once it repeats or carries invariants.
+
+## License
+
+[MIT](LICENSE): use it freely as the starting point for your own projects.
